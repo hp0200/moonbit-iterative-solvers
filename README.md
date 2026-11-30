@@ -94,11 +94,15 @@ r = b - Ax
 3 个第二阶段结果的最小值，并用 Rayleigh 商与残差 `||Av - lambda v|| / ||v||` 记录诊断
 信息。内部稠密线性求解使用双精度和部分主元；没有外部依赖。
 
+幂迭代 / 自适应移位反幂迭代给出的是 `kappa_lower`。κ̂_lower × 相对残差 是真实误差
+**下界**的估计，不是上界；真实误差可能显著大于此值。**本路径不提供误差上界保证**，
+仅用于 `Rejected` 判定。
+
 `ConditionEstimate` 包含：
 
 | 字段 | 类型 | 含义 |
 | --- | --- | --- |
-| `kappa` | `Float` | `lambda_max / lambda_min` 的估计值 |
+| `kappa` | `Float` | `lambda_max / lambda_min` 的条件数下界估计值 |
 | `is_well_conditioned` | `Bool` | 是否在默认阈值 `1.0e6` 内 |
 | `estimable` | `Bool` | 是否成功估计 |
 | `lambda_max` | `Float` | 最大特征值估计 |
@@ -121,50 +125,63 @@ panic。第一阶段最多 50 次迭代，第二阶段最多 200 次；任一阶
 以下顺序判定：
 
 1. 先重算残差 `r = b - Ax`。若相对残差超过容差，返回 `Rejected`。
-2. 残差达标后调用 `estimate_condition_number_with_threshold`。
-3. 条件数估计未收敛或不可估时返回 `NotVerifiableFromResidual`。
-4. `kappa_hat > 1 / eps_mach` 时返回 `Rejected`，因为矩阵已接近单精度表示下的奇异边界。
-5. 多起点结果 `spread > 10` 时返回 `NotVerifiableFromResidual`。
-6. 计算乐观误差上界 `bound = kappa_hat * relative_residual`。
-7. `bound >= 1` 时返回 `Rejected`，扰动理论不再提供有效保证。
-8. `bound < tau` 时返回 `Credible`，但 `reason` 必须声明这是基于条件数下界的乐观估计；
-   现有 API 中的 `condition_threshold` 作为阈值 `tau`。默认值 `1.0e6` 使 `bound < 1`
-   成为主要约束；需要更严格的误差接受线时，应显式传入小于 1 的阈值。
-9. `tau <= bound < 1` 时返回 `NotVerifiableFromResidual`。
+2. 调用 `estimate_condition_number_with_threshold` 得到幂迭代/自适应移位反幂迭代的
+   条件数下界 `kappa_lower`。若 `kappa_lower > 1 / eps_mach`，返回 `Rejected`。
+3. 调用 `gershgorin_bound` 得到条件数严格上界。若其返回 `Some(kappa_upper)` 且
+   `kappa_upper * relative_residual < tau`，返回 `NoContradictionFound`。API 中的
+   `condition_threshold` 作为阈值 `tau`。
+4. 若 `kappa_lower * relative_residual >= 1`，返回 `Rejected`。
+5. 其余情况返回 `NotVerifiableFromResidual`。
+
+只有 Gershgorin 严格上界能支撑 `NoContradictionFound`。幂迭代下界只用于拒绝：下界与
+相对残差的乘积已经达到 1 时，真实误差必然不能被扰动理论支持。
+
+`kappa_upper * relative_residual` 是真实误差的**严格上界**（基于 Gershgorin 圆盘定理，
+有严格证明）。但该上界可能非常松，仅在对角占优较好时有实用价值。
 
 | 结论 | 含义 | 适用前提 |
 | --- | --- | --- |
-| `Credible` | 乐观可采信 | 残差达标、估计收敛且离散度合格，且乐观误差上界低于阈值 |
-| `Rejected` | 拒绝 | 残差超容差、估计条件数超过机器精度倒数，或误差上界不小于 1 |
-| `NotVerifiableFromResidual` | 不可据残差判定 | 估计不收敛/不可估、重启结果过于离散，或误差上界落在阈值与 1 之间 |
+| `NoContradictionFound` | 未发现矛盾 | 残差达标，且 Gershgorin 严格误差上界低于阈值；不构成正确性保证 |
+| `Rejected` | 拒绝 | 残差超容差、下界估计超过机器精度倒数，或下界误差乘积不小于 1 |
+| `NotVerifiableFromResidual` | 不可据残差判定 | 无可用 Gershgorin 严格上界低于阈值，且下界误差乘积小于 1；或输入无法验证 |
 
 `CredibilityReport` 包含 `verdict`、`residual_norm`、`relative_residual`、
 `condition_estimate`、`error_upper_bound` 与 `reason`。`error_upper_bound` 只在
-`Credible` 时为 `Some(Double)`；其余结论为 `None`。由于 `kappa_hat` 是下界估计，
-该上界仍是乐观值，不应被解释为严格误差证明。
+`NoContradictionFound` 时为 `Some(Double)`；其余结论为 `None`。该值是 Gershgorin 严格
+条件数上界与相对残差的乘积，但仍不是逐元素误差证明。幂迭代 / 反幂迭代的下界路径不会
+填充该字段，因为 κ̂_lower × 相对残差不是误差上界。
 
 ### 效力边界
 
-残差通过只在条件数估计收敛、重启离散度合格且乐观上界低于阈值时支撑一阶界
-`相对误差 ≲ kappa_hat * 相对残差`。该上界不是逐元素误差证明，也不覆盖模型误差或输入
-本身的误差。病态矩阵不会仅因条件数较大就被一律接受或拒绝：上界达到 1 时拒绝，上界落在
-阈值与 1 之间时不可判定，低于阈值时最多给出带警告的乐观采信。
+残差通过只在 Gershgorin 条件数严格上界存在且其误差上界低于阈值时支撑
+`NoContradictionFound`。该上界不是逐元素误差证明，也不覆盖模型误差或输入本身的误差。
+幂迭代下界只用于安全拒绝；当 Gershgorin 上界不可用或不够紧时，判定保持不可验证，而不会
+把下界当作肯定性依据。
 
-### 适用条件与已知局限
+## 适用条件与已知局限
 
-- 自适应移位策略：每个确定性起点先用 `sigma = 0` 做第一阶段粗略估计，得到
-  `lambda_min^(0)` 后，第二阶段以该估计值为基准保留 20% 谱间隔，实际移位为
-  `sigma_1 = 0.8 * lambda_min^(0)`，再执行 200 次预算内的反幂迭代。保留间隔是为了避免
-  `A - sigma_1 I` 精确落在奇异点，同时仍让移位保持在 `lambda_min` 附近。
-- 用 `kappa(A - sigma_1 I) ~= 1 / |lambda_min^(0) - sigma_1|` 近似检查移位线性系统；
-  分母使用相对数值下限保护。若该条件数超过 `1.0e8`，标记 `converged = false`，避免把
-  舍入误差放大后的结果当作可采信估计。
-- 最终 `lambda_min` 取 3 个第二阶段结果的最小值，`spread` 为这些结果的 `max/min`；
-  任一阶段或任一重启失败，整体 `converged` 都为 `false`。
-- 本策略仍是小规模稠密矩阵的诊断估计，不是通用特征值求解器；内部线性求解使用双精度，
-  但输入矩阵和最终特征值字段仍为 `Float`，因此极端尺度输入可能受表示精度限制。
-- 条件数下界导致的乐观误差界问题仍存在；`Credible` 必须读取 `reason` 中的警告，不能
-  把该上界当作严格误差证明。
+### 本库能做什么
+- 给出 κ 的**严格上界**（Gershgorin 圆盘定理，O(n)，有数学证明）
+- 给出 κ 的**下界估计**（幂迭代 / 自适应移位反幂迭代，可能低估）
+- 当严格上界 × 相对残差 < τ 时，给出 `NoContradictionFound`
+- 当任何下界估计 × 相对残差 > 容差时，给出 `Rejected`
+
+### 本库不能做什么
+- **不能证明解是正确的**
+- **不能给出紧的误差上界**（Gershgorin 在对角占优差时极松）
+- 不能处理非 SPD 矩阵（非对称下特征值比不等于奇异值比，主动判为不可采信）
+- κ̂_lower 可能低估，**多起点估计一致也不能排除共同遗漏同一特征方向**
+
+### 失效边界
+- κ̂ 接近 1/ε_mach（约 1e16）时失效，超阈值直接 Rejected
+- 谱密集矩阵（λ_{n−1}/λ_n ≈ 1）反幂迭代收敛慢，未收敛即拒判
+- Gershgorin 上界要求严格对角占优（min(a_ii − R_i) > 0），否则 κ̂_G 判为
+  无意义并返回 None
+- 移位后矩阵条件数 > 1e8 判移位病态并置未收敛
+
+### 定位
+本库是**证伪层 / 矛盾检测层**，不是正确性证明工具。它回答"这个解有没有
+明显问题、问题有多大"，不回答"这个解对不对"。
 
 ### 参考共轭梯度求解器
 
@@ -284,9 +301,10 @@ fn assess_credibility() -> Unit {
 }
 ```
 
-该矩阵良态，残差也在容差内，因此结论为 `Credible`，并给出带有乐观估计声明的误差上界。
-对病态但误差界仍很小的案例，函数也可能给出 `Credible`；调用方必须读取 `reason` 中的
-乐观估计警告。若误差上界达到 1，则会返回 `Rejected`，而不是接受残差很小的结果。
+该矩阵良态，残差也在容差内，因此 Gershgorin 严格上界可以支撑
+`NoContradictionFound`。对病态但 Gershgorin 误差上界仍低于阈值的案例，函数也可能给出
+`NoContradictionFound`；该结论仍不构成正确性保证。若幂迭代下界与相对残差的乘积达到 1，
+则会返回 `Rejected`，而不是接受残差很小的结果。
 
 ## 架构
 
@@ -395,8 +413,9 @@ MoonBit 生态中已有提供共轭梯度、结构化错误和残差范数的库
 - `SolverDiagnostic` 只定义数值失效的公共表达；求解器自身仍负责产生错误。
 - `solve` 是用于跑通闭环的参考实现，不是本库的主要价值。
 
-本项目的增量在于“残差能否支撑采信结论”的判定层：上界可接受时给出带乐观声明的误差界，
-估计不可靠或上界不够小时明确拒绝或降级为不可判定，而不是把残差通过当作最终结论。
+本项目的增量在于“残差能否支撑采信结论”的判定层：只有 Gershgorin 严格上界足够小时才给出
+肯定性结论，幂迭代下界只用于拒绝；估计不可靠或上界不够小时明确降级为不可判定，而不是把
+残差通过当作最终结论。
 
 ## 贡献
 
@@ -419,8 +438,8 @@ moon test --target js
 
 - 新增 `estimate_condition_number` / `ConditionEstimate`，用幂迭代估计对称正定矩阵条件数。
 - 扩展 `ConditionEstimate`，增加多起点收敛、移位、最终残差与离散度诊断字段。
-- 新增 `verify_solution_with_credibility` / `CredibilityReport`，提供三态采信结论与误差上界。
-- 重写采信判定优先级：未收敛与高离散度不采信，平凡误差上界拒绝，乐观上界需显式声明。
+- 新增 `verify_solution_with_credibility` / `CredibilityReport`，提供三态采信结论与 Gershgorin 严格误差上界。
+- 重写采信判定优先级：Gershgorin 严格上界支撑肯定性结论，幂迭代下界只用于拒绝。
 - 为最小特征值反幂迭代加入两阶段自适应移位，并对超过 `1.0e8` 的移位条件数标记未收敛。
 - 保留 `verify_solution`、`VerificationReport` 与既有求解器 API 不变。
 
@@ -434,3 +453,10 @@ moon test --target js
 ## 许可证
 
 Apache-2.0，见仓库根目录 `LICENSE`。
+
+## Roadmap
+
+以 Lanczos 三对角化替代幂迭代路径。由 Cauchy 交错定理，k 步 Lanczos
+三对角矩阵 T_k 的特征值与 A 的特征值严格交错，λ_min(T_k) ≥ λ_min(A)
+给出 λ_min 的**严格上界**，与幂迭代下界夹逼可得 κ 的双侧区间。
+需配合完整重正交化以避免有限精度下的正交性丢失与鬼态。

@@ -51,6 +51,10 @@ pub let condition_symmetry_tolerance : Float = 1.0e-6
 /// stage, `sigma_used` records the second-stage shift, `residual` is the
 /// final eigenpair residual, and `spread` is the max/min ratio of the refined
 /// estimates.
+///
+/// κ̂_lower × 相对残差 是真实误差**下界**的估计，不是上界。
+/// 真实误差可能显著大于此值。**本路径不提供误差上界保证**，
+/// 仅用于 Rejected 判定。
 pub struct ConditionEstimate {
   kappa : Float
   is_well_conditioned : Bool
@@ -421,21 +425,6 @@ fn condition_input_is_valid(matrix : Array[Array[Float]]) -> Bool {
 }
 
 ///|
-fn condition_failure_reason(matrix : Array[Array[Float]]) -> String {
-  if matrix.length() == 0 {
-    "the matrix is empty"
-  } else if !matrix_shape_is_valid(matrix) {
-    "the matrix is non-square or ragged"
-  } else if !matrix_is_finite(matrix) {
-    "the matrix contains NaN or infinity"
-  } else if !matrix_is_symmetric(matrix) {
-    "the matrix is non-symmetric"
-  } else {
-    "inverse iteration did not converge or the shift is too ill-conditioned"
-  }
-}
-
-///|
 fn unestimable_condition(iterations : Int32) -> ConditionEstimate {
   ConditionEstimate::new(
     positive_infinity(),
@@ -461,6 +450,10 @@ fn unestimable_condition(iterations : Int32) -> ConditionEstimate {
 /// an eigenvalue is reported as non-converged. Non-symmetric, non-square,
 /// empty, or non-finite matrices return `estimable = false` instead of
 /// panicking.
+///
+/// κ̂_lower × 相对残差 是真实误差**下界**的估计，不是上界。
+/// 真实误差可能显著大于此值。**本路径不提供误差上界保证**，
+/// 仅用于 Rejected 判定。
 pub fn estimate_condition_number_with_threshold(
   matrix : Array[Array[Float]],
   threshold : Float,
@@ -657,8 +650,112 @@ pub fn estimate_condition_number_with_threshold(
 
 ///|
 /// Estimate the spectral condition number using the default threshold.
+///
+/// The returned `kappa` is a lower estimate. κ̂_lower × 相对残差 does not
+/// provide an error upper bound; use `gershgorin_bound` for the strict upper
+/// path.
 pub fn estimate_condition_number(
   matrix : Array[Array[Float]],
 ) -> ConditionEstimate {
   estimate_condition_number_with_threshold(matrix, default_condition_threshold)
+}
+
+///|
+/// A conservative condition-number bound derived from Gershgorin disks.
+///
+/// `lambda_max_upper` is the largest right endpoint of any row disk, and
+/// `lambda_min_lower` is the smallest left endpoint. `kappa_upper` is present
+/// only when every disk lies strictly to the right of zero. In that case,
+/// `kappa_upper * relative_residual` is a strict upper bound on the relative
+/// error, although the bound may be loose.
+pub struct GershgorinBound {
+  lambda_max_upper : Double
+  lambda_min_lower : Double
+  kappa_upper : Double?
+  is_diagonally_dominant : Bool
+}
+
+///|
+/// Bound the eigenvalues and condition number of a dense matrix with the
+/// Gershgorin circle theorem.
+///
+/// 基于 Gershgorin 圆盘定理（每个特征值落在以对角元 a_ii 为心、行非对角元
+/// 绝对值和 R_i 为半径的圆盘内），有严格数学证明，不存在遗漏特征方向的问题；
+/// 代价是上界可能非常松，仅在对角占优较好时有实用价值。
+///
+/// κ̂_G × 相对残差 是真实误差的**严格上界**（基于 Gershgorin 圆盘定理，
+/// 有严格证明）。但该上界可能非常松，仅在对角占优较好时有实用价值。
+///
+/// For each row, `R_i` is the sum of the absolute off-diagonal entries,
+/// `lambda_max_upper = max_i(a_ii + R_i)`, and
+/// `lambda_min_lower = min_i(a_ii - R_i)`. The matrix is considered
+/// diagonally dominant for this bound when `lambda_min_lower > 0.0`; only then
+/// is `kappa_upper` the ratio `lambda_max_upper / lambda_min_lower` supplied.
+///
+/// The implementation makes one pass over the stored entries and performs no
+/// iterative solve or matrix-vector product. Empty, ragged, non-square, or
+/// non-finite inputs return an unavailable bound instead of panicking.
+pub fn gershgorin_bound(matrix : Array[Array[Float]]) -> GershgorinBound {
+  let n = matrix.length()
+  if n == 0 {
+    return {
+      lambda_max_upper: 0.0,
+      lambda_min_lower: 0.0,
+      kappa_upper: None,
+      is_diagonally_dominant: false,
+    }
+  }
+  let mut lambda_max_upper : Double = 0.0
+  let mut lambda_min_lower : Double = 0.0
+  for i = 0; i < n; i = i + 1 {
+    let row = matrix[i]
+    if row.length() != n {
+      return {
+        lambda_max_upper: 0.0,
+        lambda_min_lower: 0.0,
+        kappa_upper: None,
+        is_diagonally_dominant: false,
+      }
+    }
+    let diagonal = row[i]
+    if !is_finite(diagonal) {
+      return {
+        lambda_max_upper: 0.0,
+        lambda_min_lower: 0.0,
+        kappa_upper: None,
+        is_diagonally_dominant: false,
+      }
+    }
+    let mut radius : Double = 0.0
+    for j = 0; j < n; j = j + 1 {
+      if j != i {
+        let value = row[j]
+        if !is_finite(value) {
+          return {
+            lambda_max_upper: 0.0,
+            lambda_min_lower: 0.0,
+            kappa_upper: None,
+            is_diagonally_dominant: false,
+          }
+        }
+        radius = radius + Double::abs(value.to_double())
+      }
+    }
+    let center = diagonal.to_double()
+    let upper = center + radius
+    let lower = center - radius
+    if i == 0 || upper > lambda_max_upper {
+      lambda_max_upper = upper
+    }
+    if i == 0 || lower < lambda_min_lower {
+      lambda_min_lower = lower
+    }
+  }
+  let is_diagonally_dominant = lambda_min_lower > 0.0
+  let kappa_upper = if is_diagonally_dominant {
+    Some(lambda_max_upper / lambda_min_lower)
+  } else {
+    None
+  }
+  { lambda_max_upper, lambda_min_lower, kappa_upper, is_diagonally_dominant, }
 }

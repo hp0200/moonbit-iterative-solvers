@@ -22,6 +22,7 @@
 ### 条件数估计
 
 - 良态对角矩阵验证 `lambda_max`、`lambda_min`、`kappa` 与多起点 `spread`。
+- 幂迭代 / 自适应移位反幂迭代的条件数仅用于误差下界判定，不提供误差上界保证。
 - `converged`、`sigma_used` 与 `residual` 在收敛和预算耗尽两种路径上分别断言。
 - 迭代预算耗尽时返回 `estimable = false`，不把中间估计当作成功结果。
 - 极小特征值矩阵验证自适应移位非零，移位病态时验证 `converged = false`。
@@ -29,10 +30,10 @@
 
 ### 采信判定
 
-- 乐观误差上界低于阈值时返回 `Credible`，并断言 `reason` 含乐观估计声明。
-- 误差上界不小于 1 时返回 `Rejected`。
-- 误差上界落在阈值和 1 之间时返回 `NotVerifiableFromResidual`。
-- 条件数估计未收敛时返回 `NotVerifiableFromResidual`。
+- Gershgorin 严格上界乘以相对残差低于阈值时返回 `NoContradictionFound`，并断言 `reason` 含 Gershgorin 说明。
+- 幂迭代下界乘以相对残差不小于 1 时返回 `Rejected`。
+- 无可用 Gershgorin 上界低于阈值且下界误差乘积小于 1 时返回 `NotVerifiableFromResidual`。
+- 下界估计超过机器精度倒数时优先返回 `Rejected`。
 
 ### 参考 CG
 

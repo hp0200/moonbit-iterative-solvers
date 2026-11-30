@@ -1,14 +1,19 @@
 ///|
 /// Three-state conclusion about whether a solution can be trusted.
 ///
-/// `Credible` means the residual passed and a deliberately optimistic
-/// residual-to-error bound is below the configured threshold. `Rejected`
-/// means the residual failed, the condition estimate exceeds the reciprocal
-/// machine precision, or the error bound is at least one. `NotVerifiableFromResidual`
-/// means the condition estimate did not converge, is too dispersed, or the
-/// bound lies between the threshold and one.
+/// `NoContradictionFound` means the residual passed and the strict Gershgorin
+/// upper bound on the relative error is below the configured threshold. It is
+/// a falsification-layer result, not a correctness guarantee. `Rejected` means
+/// the residual failed, the lower condition estimate exceeds the reciprocal
+/// machine precision, or the lower-bound error product is at least one.
+/// `NotVerifiableFromResidual` means neither the strict upper bound nor the
+/// lower-bound rejection test establishes a verdict.
 pub(all) enum CredibilityVerdict {
-  Credible
+  /// 本结论**不构成正确性保证**。它仅表示：在残差容差、条件数阈值、误差上界
+  /// 三重检验下，未发现足以否定该解的证据。肯定性结论由 Gershgorin 严格上界支撑；
+  /// 幂迭代下界不提供误差上界保证。
+  /// 本库定位是证伪层 / 矛盾检测层，只报真阳性，不声称避免假阳性。
+  NoContradictionFound
   Rejected
   NotVerifiableFromResidual
 }
@@ -16,16 +21,18 @@ pub(all) enum CredibilityVerdict {
 ///|
 pub fn CredibilityVerdict::label(self : CredibilityVerdict) -> String {
   match self {
-    Credible => "Credible"
+    NoContradictionFound => "NoContradictionFound"
     Rejected => "Rejected"
     NotVerifiableFromResidual => "NotVerifiableFromResidual"
   }
 }
 
 ///|
-pub fn CredibilityVerdict::is_credible(self : CredibilityVerdict) -> Bool {
+pub fn CredibilityVerdict::is_no_contradiction_found(
+  self : CredibilityVerdict,
+) -> Bool {
   match self {
-    Credible => true
+    NoContradictionFound => true
     _ => false
   }
 }
@@ -49,11 +56,12 @@ pub fn CredibilityVerdict::is_not_verifiable(self : CredibilityVerdict) -> Bool 
 ///|
 /// Credibility report for a candidate solution.
 ///
-/// `error_upper_bound` is present only for a `Credible` verdict. It is the
-/// first-order bound `kappa_hat * relative_residual`, expressed as `Double`
-/// so callers can inspect the bound without narrowing it back to `Float`.
-/// Because `kappa_hat` is a lower estimate, this bound is optimistic and is
-/// not a strict proof of the true relative error.
+/// `error_upper_bound` is present only for a `NoContradictionFound` verdict.
+/// It is the strict Gershgorin condition bound multiplied by the relative
+/// residual, expressed as `Double` so callers can inspect the bound without
+/// narrowing it back to `Float`. The lower-bound path based on power and
+/// shifted inverse iteration never supplies this field: κ̂_lower × 相对残差 is
+/// only a lower estimate of the true error, not an upper bound.
 pub struct CredibilityReport {
   verdict : CredibilityVerdict
   residual_norm : Float
@@ -120,32 +128,38 @@ fn sanitize_condition_threshold(value : Float) -> Float {
 let credibility_machine_epsilon : Double = 2.220446049250313e-16
 
 ///|
-let credibility_restart_spread_limit : Double = 10.0
-
-///|
 fn is_finite_double(value : Double) -> Bool {
   !value.is_nan() && !value.is_inf()
 }
 
 ///|
-/// Decide whether an independently computed residual supports accepting a
-/// solution.
+/// Decide whether an independently computed residual supports a
+/// `NoContradictionFound` verdict.
+///
+/// 只有 Gershgorin 严格上界能支撑肯定性结论（NoContradictionFound）；
+/// 幂迭代下界仅用于 Rejected 判定（下界超容差则真实误差必然超容差，
+/// 可安全拒绝）。
+///
+/// κ̂_lower × 相对残差 是真实误差**下界**的估计，不是上界。
+/// 真实误差可能显著大于此值。**本路径不提供误差上界保证**，
+/// 仅用于 Rejected 判定。
 ///
 /// The decision order is fixed:
 /// 1. Recompute `r = b - Ax`; a relative residual above the tolerance is
 ///    `Rejected`.
-/// 2. Estimate `kappa(A)` with the multi-start power iteration.
-/// 3. If the estimate did not converge, return `NotVerifiableFromResidual`.
-/// 4. If `kappa_hat > 1 / eps_mach`, return `Rejected`.
-/// 5. If the restart `spread > 10`, return `NotVerifiableFromResidual`.
-/// 6. Compute `bound = kappa_hat * relative_residual`. A bound at least one
-///    is `Rejected`; a bound below `condition_threshold` is `Credible` with an
-///    explicit optimistic-estimate warning; the remaining interval is
-///    `NotVerifiableFromResidual`.
+/// 2. Estimate the lower condition number `kappa_lower` with the multi-start
+///    power and shifted inverse iterations. If it exceeds `1 / eps_mach`,
+///    return `Rejected`.
+/// 3. Compute the Gershgorin upper bound `kappa_upper`. If it is present and
+///    `kappa_upper * relative_residual < condition_threshold`, return
+///    `NoContradictionFound`.
+/// 4. If `kappa_lower * relative_residual >= 1`, return `Rejected`.
+/// 5. Otherwise return `NotVerifiableFromResidual`.
 ///
-/// `kappa_hat` is a lower estimate, so the bound is optimistic rather than a
-/// guarantee. The default residual tolerance is `verification_tolerance`, and
-/// the default bound threshold is `default_condition_threshold`.
+/// Malformed, ragged, or non-finite inputs remain
+/// `NotVerifiableFromResidual` because the residual is not well defined. The
+/// default residual tolerance is `verification_tolerance`, and the default
+/// bound threshold is `default_condition_threshold`.
 pub fn verify_solution_with_credibility(
   matrix : Array[Array[Float]],
   b : Array[Float],
@@ -190,80 +204,56 @@ pub fn verify_solution_with_credibility(
         let estimate = estimate_condition_number_with_threshold(
           matrix, threshold,
         )
-        if !estimate.converged {
-          let cause = condition_failure_reason(matrix)
-          CredibilityReport::new(
-            NotVerifiableFromResidual,
+        let kappa_lower = estimate.kappa.to_double()
+        let relative_double = relative.to_double()
+        if !is_finite_double(kappa_lower) ||
+          kappa_lower > 1.0 / credibility_machine_epsilon {
+          return CredibilityReport::new(
+            Rejected,
             report.residual_norm,
             relative,
             estimate,
             None,
-            "条件数估计未收敛，无法给出可信判定（condition estimate not converged）: \{cause}. A passing residual is insufficient for a reliable verdict; use a direct method or a structure-aware analysis.",
+            "条件数下界估计超过机器精度倒数，矩阵接近奇异（kappa_lower > 1 / eps_mach）; a residual-based error bound cannot support acceptance.",
           )
-        } else if !estimate.estimable {
-          let cause = condition_failure_reason(matrix)
-          CredibilityReport::new(
-            NotVerifiableFromResidual,
-            report.residual_norm,
-            relative,
-            estimate,
-            None,
-            "条件数不可估计，无法给出可信判定（condition number is not estimable）: \{cause}.",
-          )
-        } else if !is_finite(estimate.kappa) ||
-          estimate.kappa.to_double() > 1.0 / credibility_machine_epsilon {
+        }
+        let gershgorin = gershgorin_bound(matrix)
+        match gershgorin.kappa_upper {
+          Some(kappa_upper) => {
+            let upper_bound = kappa_upper * relative_double
+            if is_finite_double(upper_bound) &&
+              upper_bound < threshold.to_double() {
+              return CredibilityReport::new(
+                NoContradictionFound,
+                report.residual_norm,
+                relative,
+                estimate,
+                Some(upper_bound),
+                "残差达标，Gershgorin 条件数严格上界为 \{kappa_upper.to_string()}，误差上界 \{upper_bound.to_string()} 低于阈值，未发现矛盾（strict Gershgorin upper bound; NoContradictionFound）。本结论不构成正确性保证。",
+              )
+            }
+          }
+          None => ()
+        }
+        let lower_bound = kappa_lower * relative_double
+        if !is_finite_double(lower_bound) || lower_bound >= 1.0 {
           CredibilityReport::new(
             Rejected,
             report.residual_norm,
             relative,
             estimate,
             None,
-            "条件数估计超过机器精度倒数，矩阵接近奇异（kappa_hat > 1 / eps_mach）; a residual-based error bound cannot support acceptance.",
+            "条件数下界估计与相对残差之积 >= 1，误差下界已使扰动理论失效（kappa_lower * relative_residual >= 1）; reject acceptance.",
           )
-        } else if estimate.spread > credibility_restart_spread_limit {
+        } else {
           CredibilityReport::new(
             NotVerifiableFromResidual,
             report.residual_norm,
             relative,
             estimate,
             None,
-            "多次重启结果离散度超过 10 倍，条件数估计不可靠（restart spread > 10）; a residual-based verdict is not reliable.",
+            "Gershgorin 严格上界不可用或未低于阈值，且条件数下界误差乘积小于 1，无法给出肯定性结论（neither the strict upper bound nor the lower-bound rejection test decides）.",
           )
-        } else {
-          let bound = estimate.kappa.to_double() * relative.to_double()
-          if !is_finite_double(bound) || bound >= 1.0 {
-            CredibilityReport::new(
-              Rejected,
-              report.residual_norm,
-              relative,
-              estimate,
-              None,
-              "误差上界 >= 1，扰动理论不提供有效保证（the error bound is trivial）; reject acceptance.",
-            )
-          } else if bound < threshold.to_double() {
-            let qualification = if estimate.is_well_conditioned {
-              "well-conditioned; "
-            } else {
-              ""
-            }
-            CredibilityReport::new(
-              Credible,
-              report.residual_norm,
-              relative,
-              estimate,
-              Some(bound),
-              "\{qualification}残差达标，乐观误差上界为 \{bound.to_string()}，低于阈值。本判定基于幂迭代条件数下界估计，真实条件数可能更大，误差上界为乐观估计（optimistic estimate, not a guarantee）.",
-            )
-          } else {
-            CredibilityReport::new(
-              NotVerifiableFromResidual,
-              report.residual_norm,
-              relative,
-              estimate,
-              None,
-              "误差上界介于阈值和 1 之间，无法给出可信判定（the error bound is between the threshold and one）.",
-            )
-          }
         }
       }
     }

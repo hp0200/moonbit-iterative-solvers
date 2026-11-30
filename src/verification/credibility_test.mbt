@@ -4,53 +4,65 @@ fn close_enough(left : Float, right : Float, tolerance : Float) -> Bool {
 }
 
 ///|
-test "credible verdict for a well-conditioned SPD system" {
+test "no-contradiction verdict for a well-conditioned SPD system" {
   let matrix : Array[Array[Float]] = [[4.0, 1.0], [1.0, 3.0]]
   let b : Array[Float] = [6.0, 7.0]
   let x : Array[Float] = [1.000001, 2.000001]
   let report = @verification.verify_solution_with_credibility(matrix, b, x)
-  assert_true(@verification.CredibilityVerdict::is_credible(report.verdict))
+  assert_true(
+    @verification.CredibilityVerdict::is_no_contradiction_found(report.verdict),
+  )
   assert_true(report.relative_residual <= @verification.verification_tolerance)
   assert_true(report.condition_estimate.estimable)
   assert_true(report.condition_estimate.is_well_conditioned)
   match report.error_upper_bound {
     Some(bound) => assert_true(bound > 0.0 && bound < 1.0e-3)
-    None => abort("expected a numeric error upper bound for a credible verdict")
+    None =>
+      abort(
+        "expected a numeric error upper bound for a no-contradiction verdict",
+      )
   }
-  assert_true(report.reason.contains("well-conditioned"))
-  assert_true(report.reason.contains("乐观估计"))
+  assert_true(report.reason.contains("Gershgorin"))
+  assert_true(report.reason.contains("严格上界"))
 }
 
 ///|
-test "ill-conditioned exact solve is credible only as an optimistic estimate" {
+test "ill-conditioned exact solve can still satisfy the strict Gershgorin bound" {
   let matrix : Array[Array[Float]] = [[1.0, 0.0], [0.0, 1.0e-7]]
   let b : Array[Float] = [1.0, 1.0e-7]
   let x : Array[Float] = [1.0, 1.0]
   let report = @verification.verify_solution_with_credibility(matrix, b, x)
-  assert_true(@verification.CredibilityVerdict::is_credible(report.verdict))
+  assert_true(
+    @verification.CredibilityVerdict::is_no_contradiction_found(report.verdict),
+  )
   assert_true(report.condition_estimate.estimable)
   assert_true(report.condition_estimate.kappa > 1.0e6)
   assert_false(report.condition_estimate.is_well_conditioned)
-  assert_true(report.reason.contains("乐观估计"))
+  assert_true(report.reason.contains("Gershgorin"))
   match report.error_upper_bound {
     Some(bound) => assert_true(bound < 1.0)
-    None => abort("a credible verdict must expose the optimistic bound")
+    None => abort("a no-contradiction verdict must expose the Gershgorin bound")
   }
 }
 
 ///|
-test "trivial optimistic bound is rejected" {
+test "lower-bound error product at least one is rejected" {
   let matrix : Array[Array[Float]] = [[1.0, 0.0], [0.0, 1.0e-6]]
   let b : Array[Float] = [1.0, 1.0e-6]
   let x : Array[Float] = [1.0, 6.0]
-  let report = @verification.verify_solution_with_credibility(matrix, b, x)
+  let report = @verification.verify_solution_with_credibility(
+    matrix,
+    b,
+    x,
+    condition_threshold=1.0,
+  )
   assert_true(@verification.CredibilityVerdict::is_rejected(report.verdict))
   assert_true(report.relative_residual <= @verification.verification_tolerance)
   match report.error_upper_bound {
     Some(_) => abort("a rejected verdict must not expose an error bound")
     None => ()
   }
-  assert_true(report.reason.contains("误差上界"))
+  assert_true(report.reason.contains("下界"))
 }
 
 ///|
@@ -67,7 +79,7 @@ test "bound above threshold but below one is not verifiable" {
   assert_true(
     @verification.CredibilityVerdict::is_not_verifiable(report.verdict),
   )
-  assert_true(report.reason.contains("介于阈值和 1 之间"))
+  assert_true(report.reason.contains("Gershgorin"))
   match report.error_upper_bound {
     Some(_) => abort("an unverifiable verdict must not expose an error bound")
     None => ()
@@ -75,7 +87,7 @@ test "bound above threshold but below one is not verifiable" {
 }
 
 ///|
-test "non-converged condition estimate is not verifiable from residual" {
+test "unbounded lower condition estimate rejects before the Gershgorin check" {
   let matrix : Array[Array[Float]] = [
     [2.0, 0.0, 0.0],
     [0.0, 1.0, 0.0],
@@ -84,24 +96,20 @@ test "non-converged condition estimate is not verifiable from residual" {
   let b : Array[Float] = [2.0, 1.0, 1.011]
   let x : Array[Float] = [1.0, 1.0, 1.0]
   let report = @verification.verify_solution_with_credibility(matrix, b, x)
-  assert_true(
-    @verification.CredibilityVerdict::is_not_verifiable(report.verdict),
-  )
+  assert_true(@verification.CredibilityVerdict::is_rejected(report.verdict))
   assert_false(report.condition_estimate.converged)
-  assert_true(report.reason.contains("未收敛"))
+  assert_true(report.reason.contains("机器精度"))
 }
 
 ///|
-test "non-symmetric matrix is not verifiable from residual" {
+test "non-symmetric matrix has no usable lower condition estimate" {
   let matrix : Array[Array[Float]] = [[1.0, 2.0], [0.0, 1.0]]
   let b : Array[Float] = [3.0, 1.0]
   let x : Array[Float] = [1.0, 1.0]
   let report = @verification.verify_solution_with_credibility(matrix, b, x)
   assert_false(report.condition_estimate.estimable)
-  assert_true(
-    @verification.CredibilityVerdict::is_not_verifiable(report.verdict),
-  )
-  assert_true(report.reason.contains("non-symmetric"))
+  assert_true(@verification.CredibilityVerdict::is_rejected(report.verdict))
+  assert_true(report.reason.contains("机器精度"))
   assert_true(report.condition_estimate.kappa.is_inf())
 }
 
@@ -204,7 +212,7 @@ test "degenerate boundary inputs return a state without panicking" {
     [0.0, 0.0],
   )
   assert_true(
-    @verification.CredibilityVerdict::is_not_verifiable(zero_report.verdict),
+    @verification.CredibilityVerdict::is_rejected(zero_report.verdict),
   )
 
   let scalar : Array[Array[Float]] = [[4.0]]
@@ -219,7 +227,9 @@ test "degenerate boundary inputs return a state without panicking" {
     [2.0],
   )
   assert_true(
-    @verification.CredibilityVerdict::is_credible(scalar_report.verdict),
+    @verification.CredibilityVerdict::is_no_contradiction_found(
+      scalar_report.verdict,
+    ),
   )
 
   let nan_matrix : Array[Array[Float]] = [
@@ -236,5 +246,58 @@ test "degenerate boundary inputs return a state without panicking" {
   )
   assert_true(
     @verification.CredibilityVerdict::is_not_verifiable(nan_report.verdict),
+  )
+}
+
+///|
+test "lower_bound_only_used_for_rejection" {
+  let matrix : Array[Array[Float]] = [[2.0, 2.5], [2.5, 5.0]]
+  let b : Array[Float] = [4.5, 7.5]
+  let x : Array[Float] = [1.0, 1.0]
+  let bound = @verification.gershgorin_bound(matrix)
+  match bound.kappa_upper {
+    Some(_) => abort("expected Gershgorin kappa to be unavailable")
+    None => ()
+  }
+  let report = @verification.verify_solution_with_credibility(matrix, b, x)
+  assert_true(report.condition_estimate.estimable)
+  assert_true(report.condition_estimate.kappa < 100.0)
+  assert_eq(report.verdict.label(), "NotVerifiableFromResidual")
+  assert_false(
+    @verification.CredibilityVerdict::is_no_contradiction_found(report.verdict),
+  )
+}
+
+///|
+test "no_contradiction_found_not_a_guarantee" {
+  let matrix : Array[Array[Float]] = [[4.0, 1.0], [1.0, 3.0]]
+  let b : Array[Float] = [6.0, 7.0]
+  let x : Array[Float] = [1.0, 2.0]
+  let report = @verification.verify_solution_with_credibility(matrix, b, x)
+  assert_true(
+    @verification.CredibilityVerdict::is_no_contradiction_found(report.verdict),
+  )
+  assert_true(report.reason.contains("不构成正确性保证"))
+}
+
+///|
+test "gershgorin_strict_upper_bound_supports_positive" {
+  let matrix : Array[Array[Float]] = [[4.0, 1.0], [1.0, 3.0]]
+  let b : Array[Float] = [6.0, 7.0]
+  let x : Array[Float] = [1.000001, 2.000001]
+  let report = @verification.verify_solution_with_credibility(matrix, b, x)
+  let bound = @verification.gershgorin_bound(matrix)
+  match bound.kappa_upper {
+    Some(kappa) => {
+      let error_bound = kappa * report.relative_residual.to_double()
+      assert_true(
+        error_bound < @verification.default_condition_threshold.to_double(),
+      )
+    }
+    None => abort("expected a Gershgorin condition-number upper bound")
+  }
+  assert_eq(report.verdict.label(), "NoContradictionFound")
+  assert_true(
+    @verification.CredibilityVerdict::is_no_contradiction_found(report.verdict),
   )
 }
