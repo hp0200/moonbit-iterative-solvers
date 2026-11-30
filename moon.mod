@@ -1,6 +1,6 @@
 name = "hp0200/moonbit-iterative-solvers"
 
-version = "0.0.2"
+version = "0.0.3"
 
 license = "Apache-2.0"
 
