@@ -88,9 +88,11 @@ r = b - Ax
 ```
 
 条件数 `kappa(A)` 是残差与解误差之间的桥梁。`estimate_condition_number(matrix)` 用
-幂迭代估计对称正定矩阵的 `lambda_max`，再对 `(mu I - A)` 做幂迭代估计
-`mu - lambda_min`，其中 `mu >= lambda_max`。整个过程只做矩阵-向量乘，不求逆，也不做
-LU 分解；没有外部依赖。
+幂迭代估计对称正定矩阵的 `lambda_max`；`lambda_min` 则由固定 3 个确定性起点执行两阶段
+反幂迭代。第一阶段使用零移位 `sigma_0 = 0` 和最多少量迭代得到粗略估计；第二阶段以该
+估计值为基准保留 20% 谱间隔，形成实际非奇异移位 `sigma_1`，再用完整预算精化。最终取
+3 个第二阶段结果的最小值，并用 Rayleigh 商与残差 `||Av - lambda v|| / ||v||` 记录诊断
+信息。内部稠密线性求解使用双精度和部分主元；没有外部依赖。
 
 `ConditionEstimate` 包含：
 
@@ -101,10 +103,15 @@ LU 分解；没有外部依赖。
 | `estimable` | `Bool` | 是否成功估计 |
 | `lambda_max` | `Float` | 最大特征值估计 |
 | `lambda_min` | `Float` | 最小特征值估计 |
-| `iterations` | `Int` | 两次幂迭代的实际总迭代次数 |
+| `iterations` | `Int` | 最大特征值、两个反幂阶段和全部重启的实际总迭代次数 |
+| `converged` | `Bool` | 最小特征值路径是否在预算内于全部起点收敛 |
+| `sigma_used` | `Double` | 产生最终 `lambda_min` 的第二阶段实际移位 `sigma_1` |
+| `residual` | `Double` | 最终特征对残差 `||Av - lambda v|| / ||v||` |
+| `spread` | `Double` | 多起点 `lambda_min` 估计的 `max/min` 离散度 |
 
 输入为空、非方阵、行长不一致、含 NaN/Inf、或非对称时，返回 `estimable = false`，不会
-panic。幂迭代有固定最大迭代次数和收敛容差；未收敛时同样返回不可估状态。默认良态阈值
+panic。第一阶段最多 50 次迭代，第二阶段最多 200 次；任一阶段、任一重启未收敛，或移位
+线性系统过于病态时，返回 `estimable = false` 且 `converged = false`。默认良态阈值
 `default_condition_threshold = 1.0e6` 是策略参数，不是定理；可用
 `estimate_condition_number_with_threshold` 或 `condition_threshold` 参数调整。
 
@@ -115,27 +122,49 @@ panic。幂迭代有固定最大迭代次数和收敛容差；未收敛时同样
 
 1. 先重算残差 `r = b - Ax`。若相对残差超过容差，返回 `Rejected`。
 2. 残差达标后调用 `estimate_condition_number_with_threshold`。
-3. 条件数不可估时返回 `NotVerifiableFromResidual`。
-4. 条件数可估但超过阈值时返回 `NotVerifiableFromResidual`；残差再小也不据此采信。
-5. 条件数可估且良态时返回 `Credible`，
-   `error_upper_bound = kappa_hat * relative_residual`。
+3. 条件数估计未收敛或不可估时返回 `NotVerifiableFromResidual`。
+4. `kappa_hat > 1 / eps_mach` 时返回 `Rejected`，因为矩阵已接近单精度表示下的奇异边界。
+5. 多起点结果 `spread > 10` 时返回 `NotVerifiableFromResidual`。
+6. 计算乐观误差上界 `bound = kappa_hat * relative_residual`。
+7. `bound >= 1` 时返回 `Rejected`，扰动理论不再提供有效保证。
+8. `bound < tau` 时返回 `Credible`，但 `reason` 必须声明这是基于条件数下界的乐观估计；
+   现有 API 中的 `condition_threshold` 作为阈值 `tau`。默认值 `1.0e6` 使 `bound < 1`
+   成为主要约束；需要更严格的误差接受线时，应显式传入小于 1 的阈值。
+9. `tau <= bound < 1` 时返回 `NotVerifiableFromResidual`。
 
 | 结论 | 含义 | 适用前提 |
 | --- | --- | --- |
-| `Credible` | 可采信 | 残差达标，且条件数可估、有限、未超过阈值 |
-| `Rejected` | 拒绝 | 残差本身超容差，解不满足方程 |
-| `NotVerifiableFromResidual` | 不可据残差判定 | 残差达标，但矩阵病态、非对称、非方阵或条件数不可估 |
+| `Credible` | 乐观可采信 | 残差达标、估计收敛且离散度合格，且乐观误差上界低于阈值 |
+| `Rejected` | 拒绝 | 残差超容差、估计条件数超过机器精度倒数，或误差上界不小于 1 |
+| `NotVerifiableFromResidual` | 不可据残差判定 | 估计不收敛/不可估、重启结果过于离散，或误差上界落在阈值与 1 之间 |
 
 `CredibilityReport` 包含 `verdict`、`residual_norm`、`relative_residual`、
 `condition_estimate`、`error_upper_bound` 与 `reason`。`error_upper_bound` 只在
-`Credible` 时为 `Some(Double)`；其余结论为 `None`。
+`Credible` 时为 `Some(Double)`；其余结论为 `None`。由于 `kappa_hat` 是下界估计，
+该上界仍是乐观值，不应被解释为严格误差证明。
 
 ### 效力边界
 
-残差通过仅在良态前提下支撑一阶界
+残差通过只在条件数估计收敛、重启离散度合格且乐观上界低于阈值时支撑一阶界
 `相对误差 ≲ kappa_hat * 相对残差`。该上界不是逐元素误差证明，也不覆盖模型误差或输入
-本身的误差。病态或非对称时，本库显式判为 `NotVerifiableFromResidual`，而不是把
-“残差通过”当成“结果可采信”。
+本身的误差。病态矩阵不会仅因条件数较大就被一律接受或拒绝：上界达到 1 时拒绝，上界落在
+阈值与 1 之间时不可判定，低于阈值时最多给出带警告的乐观采信。
+
+### 适用条件与已知局限
+
+- 自适应移位策略：每个确定性起点先用 `sigma = 0` 做第一阶段粗略估计，得到
+  `lambda_min^(0)` 后，第二阶段以该估计值为基准保留 20% 谱间隔，实际移位为
+  `sigma_1 = 0.8 * lambda_min^(0)`，再执行 200 次预算内的反幂迭代。保留间隔是为了避免
+  `A - sigma_1 I` 精确落在奇异点，同时仍让移位保持在 `lambda_min` 附近。
+- 用 `kappa(A - sigma_1 I) ~= 1 / |lambda_min^(0) - sigma_1|` 近似检查移位线性系统；
+  分母使用相对数值下限保护。若该条件数超过 `1.0e8`，标记 `converged = false`，避免把
+  舍入误差放大后的结果当作可采信估计。
+- 最终 `lambda_min` 取 3 个第二阶段结果的最小值，`spread` 为这些结果的 `max/min`；
+  任一阶段或任一重启失败，整体 `converged` 都为 `false`。
+- 本策略仍是小规模稠密矩阵的诊断估计，不是通用特征值求解器；内部线性求解使用双精度，
+  但输入矩阵和最终特征值字段仍为 `Float`，因此极端尺度输入可能受表示精度限制。
+- 条件数下界导致的乐观误差界问题仍存在；`Credible` 必须读取 `reason` 中的警告，不能
+  把该上界当作严格误差证明。
 
 ### 参考共轭梯度求解器
 
@@ -255,8 +284,9 @@ fn assess_credibility() -> Unit {
 }
 ```
 
-该矩阵良态，残差也在容差内，因此结论为 `Credible`，并给出误差上界。把矩阵换成病态
-对角矩阵时，即使残差为零，结论也会变成 `NotVerifiableFromResidual`。
+该矩阵良态，残差也在容差内，因此结论为 `Credible`，并给出带有乐观估计声明的误差上界。
+对病态但误差界仍很小的案例，函数也可能给出 `Credible`；调用方必须读取 `reason` 中的
+乐观估计警告。若误差上界达到 1，则会返回 `Rejected`，而不是接受残差很小的结果。
 
 ## 架构
 
@@ -294,8 +324,9 @@ src/solvers      ──▶ src/diagnostics
 它只依赖 `diagnostics`。验证方与求解方可以是不同实现，因为验证不读取求解器内部状态，
 也不需要求解器提供迭代过程；调用方已有的求解器可以直接接入采信判定。
 
-它不求解方程，不修改输入，也不根据求解器自报的残差给出结论。条件数估计只做矩阵-向量
-乘，不形成逆或 LU；非对称、非方阵、非有限或退化输入返回 `estimable = false`。
+它不修改输入，也不根据求解器自报的残差给出结论。条件数估计的最大特征值路径只做
+矩阵-向量乘；自适应移位路径会在 `verification` 包内部执行带部分主元的双精度稠密线性
+求解，但不引入外部矩阵后端。非对称、非方阵、非有限或退化输入返回 `estimable = false`。
 
 ### `solvers`
 
@@ -309,8 +340,8 @@ src/solvers      ──▶ src/diagnostics
 
 | 目标 | 状态 |
 | --- | --- |
-| `wasm-gc` | `moon test --target wasm-gc` 为 18/18 通过 |
-| `js` | `moon test --target js` 为 18/18 通过 |
+| `wasm-gc` | `moon test --target wasm-gc` 为 25/25 通过 |
+| `js` | `moon test --target js` 为 25/25 通过 |
 | `native` | CI 已在 Linux runner 上将 native 纳入构建矩阵；`moon check --target native` 通过 |
 
 在 Windows 本机执行 native 测试时，需要安装 MSVC Build Tools 的 C++ 工作负载与 Windows SDK。
@@ -324,27 +355,27 @@ src/solvers      ──▶ src/diagnostics
 | --- | --- |
 | `moon fmt` | 干净 |
 | `moon check --target all` | 通过 |
-| `moon test --target wasm-gc` | 18 个测试通过，0 个失败 |
-| `moon test --target js` | 18 个测试通过，0 个失败 |
+| `moon test --target wasm-gc` | 25 个测试通过，0 个失败 |
+| `moon test --target js` | 25 个测试通过，0 个失败 |
 | `moon check --target native` | 通过 |
 
 CI 配置位于 `.github/workflows/ci.yml`，其中 native 已包含在 Linux runner 的构建矩阵中。
 
 测试覆盖诊断字段与上下文、有效与无效验证、NaN 输入、维度与矩阵形状错误、共轭梯度
-收敛后的独立验证、奇异主元、`2x1` 短列矩阵回归，以及条件数估计、三态采信、病态/
-非对称/退化边界。
+收敛后的独立验证、奇异主元、`2x1` 短列矩阵回归，以及条件数估计、自适应移位、移位病态
+检测、三态采信、病态/非对称/退化边界。
 
 ## 设计决策
 
 零依赖诊断引擎的决策记录在
 `docs/adr/0007-zero-dependency-diagnostic-engine.md`。该决定取代 ADR-1 至 ADR-6；
-后者描述早期稀疏求解器架构，仅作为历史记录保留。条件数估计与三态采信仍只使用
-`Float`、数组和循环，不引入矩阵后端或外部依赖。
+后者描述早期稀疏求解器架构，仅作为历史记录保留。条件数估计与三态采信仍使用内置数组、
+`Float`/`Double` 和循环，不引入矩阵后端或外部依赖。
 
 ## 设计边界
 
-本库不实现新的数值算法。`solvers` 中的共轭梯度与 `verification` 中的幂迭代都是教科书
-算法的参考实现，不声称算法创新。
+本库不实现新的数值算法。`solvers` 中的共轭梯度与 `verification` 中的幂迭代/反幂迭代
+都是教科书算法的参考实现，不声称算法创新。
 
 本库不追求求解性能，定位是求解之外的诊断、验证与采信层，不进行求解速度比较。
 
@@ -364,8 +395,8 @@ MoonBit 生态中已有提供共轭梯度、结构化错误和残差范数的库
 - `SolverDiagnostic` 只定义数值失效的公共表达；求解器自身仍负责产生错误。
 - `solve` 是用于跑通闭环的参考实现，不是本库的主要价值。
 
-本项目的增量在于“残差能否支撑采信结论”的判定层：良态时给出可解释的误差上界，病态或
-非对称时显式拒绝采信，而不是把残差通过当作最终结论。
+本项目的增量在于“残差能否支撑采信结论”的判定层：上界可接受时给出带乐观声明的误差界，
+估计不可靠或上界不够小时明确拒绝或降级为不可判定，而不是把残差通过当作最终结论。
 
 ## 贡献
 
@@ -387,7 +418,10 @@ moon test --target js
 ### Unreleased
 
 - 新增 `estimate_condition_number` / `ConditionEstimate`，用幂迭代估计对称正定矩阵条件数。
+- 扩展 `ConditionEstimate`，增加多起点收敛、移位、最终残差与离散度诊断字段。
 - 新增 `verify_solution_with_credibility` / `CredibilityReport`，提供三态采信结论与误差上界。
+- 重写采信判定优先级：未收敛与高离散度不采信，平凡误差上界拒绝，乐观上界需显式声明。
+- 为最小特征值反幂迭代加入两阶段自适应移位，并对超过 `1.0e8` 的移位条件数标记未收敛。
 - 保留 `verify_solution`、`VerificationReport` 与既有求解器 API 不变。
 
 ### 0.0.2

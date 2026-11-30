@@ -116,12 +116,12 @@ fn demonstrate_well_conditioned_system() -> Unit {
 ///|
 fn demonstrate_ill_conditioned_system() -> Unit {
   print_section(
-    "Demo 2: ill-conditioned system -> small residual is not enough",
+    "Demo 2: ill-conditioned system -> optimistic verdict is not proof",
   )
   println("A = diag(1, 1e-7), so kappa(A) is about 1e7.")
   println("b = [1, 1e-7]")
-  println("The residual can pass, but a small residual does not imply a")
-  println("componentwise-accurate solution for this matrix.")
+  println("The residual can pass. The conservative decision rejects trivial")
+  println("bounds and labels a surviving Credible verdict as optimistic.")
   let matrix : Array[Array[Float]] = [[1.0, 0.0], [0.0, 1.0e-7]]
   let b : Array[Float] = [1.0, 1.0e-7]
   match @solvers.solve(matrix, b) {
@@ -150,11 +150,19 @@ fn demonstrate_ill_conditioned_system() -> Unit {
         matrix, b, x,
       )
       print_credibility(credibility)
-      if @verification.CredibilityVerdict::is_not_verifiable(
+      if @verification.CredibilityVerdict::is_credible(credibility.verdict) {
+        println(
+          "Conclusion: the optimistic bound passed, but the reason explicitly warns that the true condition number may be larger.",
+        )
+      } else if @verification.CredibilityVerdict::is_rejected(
           credibility.verdict,
         ) {
         println(
-          "Conclusion: the residual passed, but credibility is not established from it.",
+          "Conclusion: the residual or optimistic bound is not strong enough to accept the solution.",
+        )
+      } else {
+        println(
+          "Conclusion: the condition estimate is not reliable enough for a residual-based verdict.",
         )
       }
     }

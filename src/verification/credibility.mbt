@@ -1,11 +1,12 @@
 ///|
 /// Three-state conclusion about whether a solution can be trusted.
 ///
-/// `Credible` means the residual passed and the matrix was well-conditioned
-/// enough for the residual-to-error bound to be meaningful. `Rejected` means
-/// the residual itself failed. `NotVerifiableFromResidual` means the residual
-/// passed but the matrix was ill-conditioned, non-symmetric, non-square, or
-/// otherwise not amenable to a cheap condition estimate.
+/// `Credible` means the residual passed and a deliberately optimistic
+/// residual-to-error bound is below the configured threshold. `Rejected`
+/// means the residual failed, the condition estimate exceeds the reciprocal
+/// machine precision, or the error bound is at least one. `NotVerifiableFromResidual`
+/// means the condition estimate did not converge, is too dispersed, or the
+/// bound lies between the threshold and one.
 pub(all) enum CredibilityVerdict {
   Credible
   Rejected
@@ -51,6 +52,8 @@ pub fn CredibilityVerdict::is_not_verifiable(self : CredibilityVerdict) -> Bool 
 /// `error_upper_bound` is present only for a `Credible` verdict. It is the
 /// first-order bound `kappa_hat * relative_residual`, expressed as `Double`
 /// so callers can inspect the bound without narrowing it back to `Float`.
+/// Because `kappa_hat` is a lower estimate, this bound is optimistic and is
+/// not a strict proof of the true relative error.
 pub struct CredibilityReport {
   verdict : CredibilityVerdict
   residual_norm : Float
@@ -81,7 +84,18 @@ pub fn CredibilityReport::new(
 
 ///|
 fn unestimated_condition() -> ConditionEstimate {
-  ConditionEstimate::new(positive_infinity(), false, false, 0.0, 0.0, 0)
+  ConditionEstimate::new(
+    positive_infinity(),
+    false,
+    false,
+    0.0,
+    0.0,
+    0,
+    false,
+    0.0,
+    positive_infinity().to_double(),
+    1.0,
+  )
 }
 
 ///|
@@ -103,23 +117,35 @@ fn sanitize_condition_threshold(value : Float) -> Float {
 }
 
 ///|
+let credibility_machine_epsilon : Double = 2.220446049250313e-16
+
+///|
+let credibility_restart_spread_limit : Double = 10.0
+
+///|
+fn is_finite_double(value : Double) -> Bool {
+  !value.is_nan() && !value.is_inf()
+}
+
+///|
 /// Decide whether an independently computed residual supports accepting a
 /// solution.
 ///
 /// The decision order is fixed:
 /// 1. Recompute `r = b - Ax`; a relative residual above the tolerance is
 ///    `Rejected`.
-/// 2. Estimate `kappa(A)` with power iteration.
-/// 3. If `kappa(A)` is not estimable, return `NotVerifiableFromResidual`.
-/// 4. If `kappa(A)` is above `condition_threshold`, return
-///    `NotVerifiableFromResidual` even when the residual is tiny.
-/// 5. Otherwise return `Credible` with
-///    `error_upper_bound = kappa_hat * relative_residual`.
+/// 2. Estimate `kappa(A)` with the multi-start power iteration.
+/// 3. If the estimate did not converge, return `NotVerifiableFromResidual`.
+/// 4. If `kappa_hat > 1 / eps_mach`, return `Rejected`.
+/// 5. If the restart `spread > 10`, return `NotVerifiableFromResidual`.
+/// 6. Compute `bound = kappa_hat * relative_residual`. A bound at least one
+///    is `Rejected`; a bound below `condition_threshold` is `Credible` with an
+///    explicit optimistic-estimate warning; the remaining interval is
+///    `NotVerifiableFromResidual`.
 ///
-/// The bound is a first-order relative-error estimate. It is meaningful only
-/// under the well-conditioned premise; it is not a proof of componentwise
-/// accuracy. The default residual tolerance is `verification_tolerance`, and
-/// the default conditioning threshold is `default_condition_threshold`.
+/// `kappa_hat` is a lower estimate, so the bound is optimistic rather than a
+/// guarantee. The default residual tolerance is `verification_tolerance`, and
+/// the default bound threshold is `default_condition_threshold`.
 pub fn verify_solution_with_credibility(
   matrix : Array[Array[Float]],
   b : Array[Float],
@@ -164,7 +190,7 @@ pub fn verify_solution_with_credibility(
         let estimate = estimate_condition_number_with_threshold(
           matrix, threshold,
         )
-        if !estimate.estimable {
+        if !estimate.converged {
           let cause = condition_failure_reason(matrix)
           CredibilityReport::new(
             NotVerifiableFromResidual,
@@ -172,27 +198,72 @@ pub fn verify_solution_with_credibility(
             relative,
             estimate,
             None,
-            "Condition number is not estimable: \{cause}. A passing residual is insufficient for credibility; use a direct method or a structure-aware analysis.",
+            "条件数估计未收敛，无法给出可信判定（condition estimate not converged）: \{cause}. A passing residual is insufficient for a reliable verdict; use a direct method or a structure-aware analysis.",
           )
-        } else if !is_finite(estimate.kappa) || estimate.kappa > threshold {
+        } else if !estimate.estimable {
+          let cause = condition_failure_reason(matrix)
           CredibilityReport::new(
             NotVerifiableFromResidual,
             report.residual_norm,
             relative,
             estimate,
             None,
-            "Matrix is ill-conditioned (kappa approx. \{estimate.kappa.to_string()}); a small residual does not imply an accurate solution. Use a direct method or higher precision.",
+            "条件数不可估计，无法给出可信判定（condition number is not estimable）: \{cause}.",
           )
-        } else {
-          let bound = estimate.kappa.to_double() * relative.to_double()
+        } else if !is_finite(estimate.kappa) ||
+          estimate.kappa.to_double() > 1.0 / credibility_machine_epsilon {
           CredibilityReport::new(
-            Credible,
+            Rejected,
             report.residual_norm,
             relative,
             estimate,
-            Some(bound),
-            "Residual is within tolerance and the matrix is well-conditioned; the relative error is bounded by approximately \{bound.to_string()}.",
+            None,
+            "条件数估计超过机器精度倒数，矩阵接近奇异（kappa_hat > 1 / eps_mach）; a residual-based error bound cannot support acceptance.",
           )
+        } else if estimate.spread > credibility_restart_spread_limit {
+          CredibilityReport::new(
+            NotVerifiableFromResidual,
+            report.residual_norm,
+            relative,
+            estimate,
+            None,
+            "多次重启结果离散度超过 10 倍，条件数估计不可靠（restart spread > 10）; a residual-based verdict is not reliable.",
+          )
+        } else {
+          let bound = estimate.kappa.to_double() * relative.to_double()
+          if !is_finite_double(bound) || bound >= 1.0 {
+            CredibilityReport::new(
+              Rejected,
+              report.residual_norm,
+              relative,
+              estimate,
+              None,
+              "误差上界 >= 1，扰动理论不提供有效保证（the error bound is trivial）; reject acceptance.",
+            )
+          } else if bound < threshold.to_double() {
+            let qualification = if estimate.is_well_conditioned {
+              "well-conditioned; "
+            } else {
+              ""
+            }
+            CredibilityReport::new(
+              Credible,
+              report.residual_norm,
+              relative,
+              estimate,
+              Some(bound),
+              "\{qualification}残差达标，乐观误差上界为 \{bound.to_string()}，低于阈值。本判定基于幂迭代条件数下界估计，真实条件数可能更大，误差上界为乐观估计（optimistic estimate, not a guarantee）.",
+            )
+          } else {
+            CredibilityReport::new(
+              NotVerifiableFromResidual,
+              report.residual_norm,
+              relative,
+              estimate,
+              None,
+              "误差上界介于阈值和 1 之间，无法给出可信判定（the error bound is between the threshold and one）.",
+            )
+          }
         }
       }
     }

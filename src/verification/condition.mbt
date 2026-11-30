@@ -16,6 +16,26 @@ pub let condition_power_tolerance : Float = 1.0e-6
 pub let condition_max_iterations : Int32 = 200
 
 ///|
+/// Maximum number of iterations for the first, unshifted inverse stage.
+pub let condition_first_stage_iterations : Int32 = 50
+
+///|
+/// Shifts whose reciprocal eigenvalue gap exceeds this boundary are rejected.
+pub let condition_shift_condition_limit : Double = 1.0e8
+
+///|
+/// Fraction of the rough smallest eigenvalue kept as the shifted spectral gap.
+let condition_shift_ratio : Double = 0.8
+
+///|
+/// Relative numerical floor used when estimating the shifted condition number.
+let condition_shift_gap_floor_scale : Double = 1.0e-9
+
+///|
+/// Number of deterministic starts used for the smallest-eigenvalue estimate.
+pub let condition_restarts : Int32 = 3
+
+///|
 /// Relative tolerance used when checking that a matrix is symmetric.
 pub let condition_symmetry_tolerance : Float = 1.0e-6
 
@@ -24,10 +44,13 @@ pub let condition_symmetry_tolerance : Float = 1.0e-6
 /// positive-definite matrix.
 ///
 /// `estimable` is false when the input is empty, ragged, non-square,
-/// non-finite, non-symmetric, or when power iteration breaks down. In that
+/// non-finite, non-symmetric, or when inverse iteration breaks down. In that
 /// case `kappa` is positive infinity and the other numeric fields are best
-/// effort diagnostics. `iterations` counts the total power iterations used
-/// for the largest and smallest eigenvalue estimates.
+/// effort diagnostics. `iterations` counts the total power and two-stage
+/// inverse iterations. `converged` reports convergence of every restart and
+/// stage, `sigma_used` records the second-stage shift, `residual` is the
+/// final eigenpair residual, and `spread` is the max/min ratio of the refined
+/// estimates.
 pub struct ConditionEstimate {
   kappa : Float
   is_well_conditioned : Bool
@@ -35,6 +58,10 @@ pub struct ConditionEstimate {
   lambda_max : Float
   lambda_min : Float
   iterations : Int32
+  converged : Bool
+  sigma_used : Double
+  residual : Double
+  spread : Double
 }
 
 ///|
@@ -45,8 +72,31 @@ pub fn ConditionEstimate::new(
   lambda_max : Float,
   lambda_min : Float,
   iterations : Int32,
+  converged : Bool,
+  sigma_used : Double,
+  residual : Double,
+  spread : Double,
 ) -> ConditionEstimate {
-  { kappa, is_well_conditioned, estimable, lambda_max, lambda_min, iterations, }
+  {
+    kappa,
+    is_well_conditioned,
+    estimable,
+    lambda_max,
+    lambda_min,
+    iterations,
+    converged,
+    sigma_used,
+    residual,
+    spread,
+  }
+}
+
+///|
+priv struct InverseIterationResult {
+  lambda : Float
+  residual : Float
+  iterations : Int32
+  converged : Bool
 }
 
 ///|
@@ -84,20 +134,24 @@ fn all_finite(values : Array[Float]) -> Bool {
 }
 
 ///|
-fn initial_component(index : Int32) -> Float {
-  match index % 4 {
+fn initial_component(index : Int32, restart : Int32) -> Float {
+  match (index + restart * 3) % 8 {
     0 => 1.0
-    1 => 0.75
-    2 => 1.25
-    _ => 0.5
+    1 => -0.75
+    2 => 0.5
+    3 => 1.25
+    4 => -1.0
+    5 => 0.25
+    6 => 0.75
+    _ => -0.5
   }
 }
 
 ///|
-fn initial_vector(n : Int32) -> Array[Float] {
+fn initial_vector(n : Int32, restart : Int32) -> Array[Float] {
   let vector : Array[Float] = Array::make(n, 0.0)
   for i = 0; i < n; i = i + 1 {
-    vector[i] = initial_component(i)
+    vector[i] = initial_component(i, restart)
   }
   let norm = stable_norm(vector)
   if norm > 0.0 {
@@ -115,7 +169,7 @@ fn power_iteration(
   max_iterations : Int32,
   tolerance : Float,
 ) -> (Float, Int32, Bool) {
-  let vector = initial_vector(n)
+  let vector = initial_vector(n, 0)
   let mut lambda : Float = 0.0
   let mut iterations : Int32 = 0
   for iteration = 0; iteration < max_iterations; iteration = iteration + 1 {
@@ -145,47 +199,169 @@ fn power_iteration(
 }
 
 ///|
-fn shifted_power_iteration(
+fn stable_norm_double(values : Array[Double]) -> Double {
+  let mut scale : Double = 0.0
+  let mut sum_squares : Double = 1.0
+  for value in values {
+    let magnitude = Double::abs(value)
+    if magnitude != 0.0 {
+      if scale < magnitude {
+        let ratio = scale / magnitude
+        sum_squares = 1.0 + sum_squares * ratio * ratio
+        scale = magnitude
+      } else {
+        let ratio = magnitude / scale
+        sum_squares = sum_squares + ratio * ratio
+      }
+    }
+  }
+  if scale == 0.0 {
+    0.0
+  } else {
+    scale * Double::sqrt(sum_squares)
+  }
+}
+
+///|
+fn solve_shifted_system(
+  matrix : Array[Array[Float]],
+  shift : Double,
+  rhs : Array[Float],
+) -> Array[Double]? {
+  let n = matrix.length()
+  let coefficients : Array[Array[Double]] = Array::make(n, [])
+  let values : Array[Double] = Array::make(n, 0.0)
+  for i = 0; i < n; i = i + 1 {
+    coefficients[i] = Array::make(n, 0.0)
+    for j = 0; j < n; j = j + 1 {
+      coefficients[i][j] = matrix[i][j].to_double()
+    }
+    coefficients[i][i] = coefficients[i][i] - shift
+    values[i] = rhs[i].to_double()
+  }
+  for column = 0; column < n; column = column + 1 {
+    let mut pivot_row = column
+    let mut pivot_size = Double::abs(coefficients[column][column])
+    for row = column + 1; row < n; row = row + 1 {
+      let size = Double::abs(coefficients[row][column])
+      if size > pivot_size {
+        pivot_size = size
+        pivot_row = row
+      }
+    }
+    if !is_finite_double(pivot_size) || pivot_size <= 1.0e-300 {
+      return None
+    }
+    if pivot_row != column {
+      let row_tmp = coefficients[column]
+      coefficients[column] = coefficients[pivot_row]
+      coefficients[pivot_row] = row_tmp
+      let value_tmp = values[column]
+      values[column] = values[pivot_row]
+      values[pivot_row] = value_tmp
+    }
+    let pivot = coefficients[column][column]
+    for row = column + 1; row < n; row = row + 1 {
+      let factor = coefficients[row][column] / pivot
+      if factor != 0.0 {
+        for j = column; j < n; j = j + 1 {
+          coefficients[row][j] = coefficients[row][j] -
+            factor * coefficients[column][j]
+        }
+        values[row] = values[row] - factor * values[column]
+      }
+    }
+  }
+  let solution : Array[Double] = Array::make(n, 0.0)
+  for reverse = 0; reverse < n; reverse = reverse + 1 {
+    let row = n - 1 - reverse
+    let mut total = values[row]
+    for j = row + 1; j < n; j = j + 1 {
+      total = total - coefficients[row][j] * solution[j]
+    }
+    let pivot = coefficients[row][row]
+    if !is_finite_double(pivot) || Double::abs(pivot) <= 1.0e-300 {
+      return None
+    }
+    solution[row] = total / pivot
+  }
+  for value in solution {
+    if !is_finite_double(value) {
+      return None
+    }
+  }
+  Some(solution)
+}
+
+///|
+fn inverse_iteration(
   matrix : Array[Array[Float]],
   n : Int32,
-  mu : Float,
+  shift : Double,
   max_iterations : Int32,
   tolerance : Float,
-) -> (Float, Int32, Bool) {
-  let vector = initial_vector(n)
-  let shifted : Array[Float] = Array::make(n, 0.0)
-  let mut quotient : Float = 0.0
+  restart : Int32,
+) -> InverseIterationResult {
+  let vector = initial_vector(n, restart)
+  let mut lambda : Float = 0.0
+  let mut residual : Float = positive_infinity()
   let mut iterations : Int32 = 0
   for iteration = 0; iteration < max_iterations; iteration = iteration + 1 {
-    let product = matvec(matrix, vector)
-    if !all_finite(product) {
-      return (quotient, iterations, false)
+    let solution = match solve_shifted_system(matrix, shift, vector) {
+      Some(values) => values
+      None => return { lambda, residual, iterations, converged: false, }
+    }
+    let norm = stable_norm_double(solution)
+    if !is_finite_double(norm) || norm <= 1.0e-300 {
+      return { lambda, residual, iterations, converged: false, }
     }
     for i = 0; i < n; i = i + 1 {
-      shifted[i] = mu * vector[i] - product[i]
+      let normalized = solution[i] / norm
+      if !is_finite_double(normalized) {
+        return { lambda, residual, iterations, converged: false, }
+      }
+      vector[i] = Float::from_double(normalized)
     }
-    if !all_finite(shifted) {
-      return (quotient, iterations, false)
-    }
-    let norm = stable_norm(shifted)
-    if !is_finite(norm) || norm <= 1.0e-30 {
-      return (quotient, iterations, false)
-    }
-    let next_quotient = dot(vector, shifted)
-    if !is_finite(next_quotient) {
-      return (quotient, iterations, false)
-    }
-    for i = 0; i < n; i = i + 1 {
-      vector[i] = shifted[i] / norm
+    let (next_lambda, next_residual) = rayleigh_eigenpair(matrix, vector)
+    if !is_finite(next_lambda) || !is_finite(next_residual) {
+      return { lambda, residual, iterations, converged: false, }
     }
     iterations = iteration + 1
-    let scale = Float::max(1.0, Float::abs(next_quotient))
-    if Float::abs(next_quotient - quotient) <= tolerance * scale {
-      return (next_quotient, iterations, true)
+    residual = next_residual
+    let scale = Float::max(1.0, Float::abs(next_lambda))
+    if iteration > 0 && Float::abs(next_lambda - lambda) <= tolerance * scale {
+      return { lambda: next_lambda, residual, iterations, converged: true, }
     }
-    quotient = next_quotient
+    lambda = next_lambda
   }
-  (quotient, iterations, false)
+  { lambda, residual, iterations, converged: false, }
+}
+
+///|
+fn rayleigh_eigenpair(
+  matrix : Array[Array[Float]],
+  vector : Array[Float],
+) -> (Float, Float) {
+  let product = matvec(matrix, vector)
+  if !all_finite(product) {
+    return (positive_infinity(), positive_infinity())
+  }
+  let lambda = dot(vector, product)
+  if !is_finite(lambda) {
+    return (positive_infinity(), positive_infinity())
+  }
+  let residual_vector : Array[Float] = Array::make(vector.length(), 0.0)
+  for i = 0; i < vector.length(); i = i + 1 {
+    residual_vector[i] = product[i] - lambda * vector[i]
+  }
+  let vector_norm = stable_norm(vector)
+  let residual_norm = stable_norm(residual_vector)
+  if !is_finite(vector_norm) ||
+    !is_finite(residual_norm) ||
+    vector_norm <= 1.0e-30 {
+    return (lambda, positive_infinity())
+  }
+  (lambda, residual_norm / vector_norm)
 }
 
 ///|
@@ -255,7 +431,7 @@ fn condition_failure_reason(matrix : Array[Array[Float]]) -> String {
   } else if !matrix_is_symmetric(matrix) {
     "the matrix is non-symmetric"
   } else {
-    "power iteration did not converge or the matrix has no positive dominant eigenvalue"
+    "inverse iteration did not converge or the shift is too ill-conditioned"
   }
 }
 
@@ -268,17 +444,23 @@ fn unestimable_condition(iterations : Int32) -> ConditionEstimate {
     0.0,
     0.0,
     iterations,
+    false,
+    0.0,
+    positive_infinity().to_double(),
+    1.0,
   )
 }
 
 ///|
-/// Estimate the spectral condition number with power iteration.
+/// Estimate the spectral condition number with power and inverse iteration.
 ///
-/// The largest eigenvalue is estimated on `A`. The smallest is estimated by
-/// running power iteration on `(mu I - A)` with `mu >= lambda_max`; this uses
-/// only matrix-vector products and never forms an inverse or an LU
-/// factorization. Non-symmetric, non-square, empty, or non-finite matrices
-/// return an estimate with `estimable = false` instead of panicking.
+/// The largest eigenvalue is estimated on `A` with power iteration. For the
+/// smallest eigenvalue, each deterministic start runs an unshifted inverse
+/// stage followed by a shift near the rough estimate. The shifted dense solve
+/// is guarded by an approximate condition check; a shift that is too close to
+/// an eigenvalue is reported as non-converged. Non-symmetric, non-square,
+/// empty, or non-finite matrices return `estimable = false` instead of
+/// panicking.
 pub fn estimate_condition_number_with_threshold(
   matrix : Array[Array[Float]],
   threshold : Float,
@@ -303,37 +485,133 @@ pub fn estimate_condition_number_with_threshold(
       lambda_max,
       0.0,
       max_iterations,
+      false,
+      0.0,
+      positive_infinity().to_double(),
+      1.0,
     )
   }
-  let mu = lambda_max + Float::abs(lambda_max) * 1.0e-3
-  let (shifted_quotient, min_iterations, min_ok) = shifted_power_iteration(
-    matrix, n, mu, condition_max_iterations, condition_power_tolerance,
-  )
+  let mut min_iterations : Int32 = 0
+  let mut valid_restarts : Int32 = 0
+  let mut all_converged = true
+  let mut best_lambda_min = positive_infinity()
+  let mut best_residual = positive_infinity()
+  let mut best_sigma : Double = 0.0
+  let mut refined_restarts : Int32 = 0
+  let mut best_refined_lambda = positive_infinity()
+  let mut best_refined_residual = positive_infinity()
+  let mut best_refined_sigma : Double = 0.0
+  let mut lowest_lambda_min = positive_infinity()
+  let mut highest_lambda_min : Float = 0.0
+  for restart = 0; restart < condition_restarts; restart = restart + 1 {
+    let first_stage = inverse_iteration(
+      matrix, n, 0.0, condition_first_stage_iterations, condition_power_tolerance,
+      restart,
+    )
+    min_iterations = min_iterations + first_stage.iterations
+    let mut selected_lambda = first_stage.lambda
+    let mut selected_residual = first_stage.residual
+    let mut selected_sigma : Double = 0.0
+    let mut refined = false
+    let mut restart_converged = first_stage.converged
+    if !first_stage.converged ||
+      !is_finite(first_stage.lambda) ||
+      first_stage.lambda <= 0.0 {
+      all_converged = false
+    } else {
+      selected_sigma = first_stage.lambda.to_double() * condition_shift_ratio
+      let gap = Double::abs(first_stage.lambda.to_double() - selected_sigma)
+      let floor = lambda_max.to_double() * condition_shift_gap_floor_scale
+      let guarded_gap = if gap <= 0.0 { 0.0 } else { Double::max(gap, floor) }
+      let shifted_kappa = if guarded_gap <= 0.0 {
+        1.0e300
+      } else {
+        1.0 / guarded_gap
+      }
+      if shifted_kappa > condition_shift_condition_limit {
+        restart_converged = false
+        all_converged = false
+      } else {
+        let second_stage = inverse_iteration(
+          matrix, n, selected_sigma, condition_max_iterations, condition_power_tolerance,
+          restart,
+        )
+        min_iterations = min_iterations + second_stage.iterations
+        selected_lambda = second_stage.lambda
+        selected_residual = second_stage.residual
+        refined = true
+        if !second_stage.converged {
+          restart_converged = false
+          all_converged = false
+        }
+      }
+    }
+    if !is_finite(selected_lambda) ||
+      !is_finite(selected_residual) ||
+      selected_lambda <= 0.0 {
+      all_converged = false
+      continue
+    }
+    valid_restarts = valid_restarts + 1
+    if selected_lambda < best_lambda_min {
+      best_lambda_min = selected_lambda
+      best_residual = selected_residual
+      best_sigma = selected_sigma
+    }
+    if refined {
+      refined_restarts = refined_restarts + 1
+      if selected_lambda < best_refined_lambda {
+        best_refined_lambda = selected_lambda
+        best_refined_residual = selected_residual
+        best_refined_sigma = selected_sigma
+      }
+    }
+    if selected_lambda < lowest_lambda_min {
+      lowest_lambda_min = selected_lambda
+    }
+    if selected_lambda > highest_lambda_min {
+      highest_lambda_min = selected_lambda
+    }
+    if !restart_converged {
+      all_converged = false
+    }
+  }
   let iterations = max_iterations + min_iterations
-  if !min_ok || !is_finite(shifted_quotient) {
+  let spread : Float = if valid_restarts == 0 || lowest_lambda_min <= 0.0 {
+    1.0
+  } else {
+    Float::max(1.0, highest_lambda_min / lowest_lambda_min)
+  }
+  if refined_restarts > 0 {
+    best_lambda_min = best_refined_lambda
+    best_residual = best_refined_residual
+    best_sigma = best_refined_sigma
+  }
+  if !all_converged ||
+    valid_restarts != condition_restarts ||
+    refined_restarts != condition_restarts {
     return ConditionEstimate::new(
       positive_infinity(),
       false,
       false,
       lambda_max,
-      0.0,
+      if is_finite(best_lambda_min) {
+        best_lambda_min
+      } else {
+        0.0
+      },
       iterations,
+      false,
+      best_sigma,
+      if is_finite(best_residual) {
+        best_residual.to_double()
+      } else {
+        positive_infinity().to_double()
+      },
+      spread.to_double(),
     )
   }
-  let mut lambda_min = mu - shifted_quotient
-  if !is_finite(lambda_min) {
-    return ConditionEstimate::new(
-      positive_infinity(),
-      false,
-      false,
-      lambda_max,
-      0.0,
-      iterations,
-    )
-  }
-  if lambda_min < 0.0 && lambda_min > -1.0e-6 * mu {
-    lambda_min = 0.0
-  }
+  let lambda_min = best_lambda_min
   if lambda_min <= 0.0 {
     return ConditionEstimate::new(
       positive_infinity(),
@@ -342,6 +620,10 @@ pub fn estimate_condition_number_with_threshold(
       lambda_max,
       lambda_min,
       iterations,
+      true,
+      best_sigma,
+      best_residual.to_double(),
+      spread.to_double(),
     )
   }
   let kappa = lambda_max / lambda_min
@@ -353,6 +635,10 @@ pub fn estimate_condition_number_with_threshold(
       lambda_max,
       lambda_min,
       iterations,
+      true,
+      best_sigma,
+      best_residual.to_double(),
+      spread.to_double(),
     )
   }
   ConditionEstimate::new(
@@ -362,6 +648,10 @@ pub fn estimate_condition_number_with_threshold(
     lambda_max,
     lambda_min,
     iterations,
+    true,
+    best_sigma,
+    best_residual.to_double(),
+    spread.to_double(),
   )
 }
 
