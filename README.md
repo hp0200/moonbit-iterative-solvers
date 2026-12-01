@@ -94,9 +94,9 @@ r = b - Ax
 3 个第二阶段结果的最小值，并用 Rayleigh 商与残差 `||Av - lambda v|| / ||v||` 记录诊断
 信息。内部稠密线性求解使用双精度和部分主元；没有外部依赖。
 
-幂迭代 / 自适应移位反幂迭代给出的是 `kappa_lower`。κ̂_lower × 相对残差 是真实误差
-**下界**的估计，不是上界；真实误差可能显著大于此值。**本路径不提供误差上界保证**，
-仅用于 `Rejected` 判定。
+幂迭代 / 自适应移位反幂迭代给出的是 `kappa_lower`。它是对条件数本身的下界估计；
+`kappa_lower × 相对残差` 不保证是真实误差的单侧上界或下界。**本路径不提供误差界保证**，
+仅作为诊断字段，不参与三态判定。
 
 `ConditionEstimate` 包含：
 
@@ -121,60 +121,63 @@ panic。第一阶段最多 50 次迭代，第二阶段最多 200 次；任一阶
 
 ### 三态矛盾判定
 
-`verify_solution_with_credibility(matrix, b, x, tolerance?, condition_threshold?)` 严格按
-以下顺序判定：
+`verify_solution_with_credibility(matrix, b, x, inverse_approx?, initial_box?, tolerance?)`
+严格按以下顺序判定：
 
-1. 先重算残差 `r = b - Ax`。若相对残差超过容差，返回 `Rejected`。
-2. 调用 `estimate_condition_number_with_threshold` 得到幂迭代/自适应移位反幂迭代的
-   条件数下界 `kappa_lower`。若 `kappa_lower > 1 / eps_mach`，返回 `Rejected`。
-3. 调用 `gershgorin_bound` 得到条件数严格上界。若其返回 `Some(kappa_upper)` 且
-   `kappa_upper * relative_residual < tau`，返回 `NoContradictionFound`。API 中的
-   `condition_threshold` 作为阈值 `tau`。
-4. 若 `kappa_lower * relative_residual >= 1`，返回 `Rejected`。
-5. 其余情况返回 `NotVerifiableFromResidual`。
+1. 若提供 `initial_box` 且候选解 `x` 位于框内，先运行 Krawczyk 区间 Newton：
+   - `ProvenBounded` 且认证区间半径不超过阈值：返回 `NoContradictionFound`；
+   - `ProvenContradiction`：返回 `Rejected`；
+   - 其它结果：进入第 2 步。
+2. 使用调用方提供的近似逆 `R`，或对角 Jacobi 近似逆，计算 Neumann 级数严格条件数
+   上界 `kappa_upper = ||A||_inf ||R||_inf / (1 - ||I - A R||_inf)`。仅当
+   `||I - A R||_inf < 1` 时该上界可用；否则返回 `NotVerifiableFromResidual`。
+3. 计算严格相对误差下界 `||r||_inf / (kappa_upper ||b||_inf)`。若其大于阈值，返回
+   `Rejected`。
+4. 计算严格相对误差上界 `kappa_upper ||r||_inf / ||b||_inf`。若其不大于阈值，返回
+   `NoContradictionFound`。
+5. 若下界未触发拒绝、上界又未支撑接受，返回 `NotVerifiableFromResidual`。
 
-只有 Gershgorin 严格上界能支撑 `NoContradictionFound`。幂迭代下界只用于拒绝：下界与
-相对残差的乘积已经达到 1 时，真实误差必然不能被扰动理论支持。
-
-`kappa_upper * relative_residual` 是真实误差的**严格上界**（基于 Gershgorin 圆盘定理，
-有严格证明）。但该上界可能非常松，仅在对角占优较好时有实用价值。
+幂迭代得到的是条件数下界，不能单独支撑肯定或否定结论，因此不再参与判定。严格路径
+必须区分误差下界与误差上界：同一个单侧标量不能同时用于安全接受和安全拒绝。
 
 | 结论 | 含义 | 适用前提 |
 | --- | --- | --- |
-| `NoContradictionFound` | 未发现矛盾 | 残差达标，且 Gershgorin 严格误差上界低于阈值；不构成正确性保证 |
-| `Rejected` | 拒绝 | 残差超容差、下界估计超过机器精度倒数，或下界误差乘积不小于 1 |
-| `NotVerifiableFromResidual` | 不可据残差判定 | 无可用 Gershgorin 严格上界低于阈值，且下界误差乘积小于 1；或输入无法验证 |
+| `NoContradictionFound` | 未发现矛盾 | 区间 Newton 认证半径达标，或 Neumann 严格误差上界不超过阈值；不构成正确性保证 |
+| `Rejected` | 拒绝 | 区间 Newton 证明框内无解，或 Neumann 严格误差下界超过阈值 |
+| `NotVerifiableFromResidual` | 不可据残差判定 | 两条严格路径均未给出结论；或输入无法验证 |
 
 `CredibilityReport` 包含 `verdict`、`residual_norm`、`relative_residual`、
-`condition_estimate`、`error_upper_bound` 与 `reason`。`error_upper_bound` 只在
-`NoContradictionFound` 时为 `Some(Double)`；其余结论为 `None`。该值是 Gershgorin 严格
-条件数上界与相对残差的乘积，但仍不是逐元素误差证明。幂迭代 / 反幂迭代的下界路径不会
-填充该字段，因为 κ̂_lower × 相对残差不是误差上界。
+`condition_estimate`、`error_upper_bound`、`reason`、`used_method`、`kappa_upper` 与
+`interval_radius`。`used_method` 记录结论来自 `IntervalNewton`、`StrictKappaUpper` 或
+`None`；`kappa_upper` 记录 Neumann 级数条件数上界；`interval_radius` 记录区间 Newton
+认证框半径。`error_upper_bound` 仅在 Neumann 严格上界支撑肯定结论时为 `Some(Double)`。
+该值不是逐元素误差证明。
 
 ### 效力边界
 
-残差通过只在 Gershgorin 条件数严格上界存在且其误差上界低于阈值时支撑
-`NoContradictionFound`。该上界不是逐元素误差证明，也不覆盖模型误差或输入本身的误差。
-幂迭代下界只用于安全拒绝；当 Gershgorin 上界不可用或不够紧时，判定保持不可验证，而不会
-把下界当作未发现矛盾的依据。
+`NoContradictionFound` 只由区间 Newton 的严格收缩证明，或 Neumann 严格误差上界支撑。
+Neumann 上界要求 `||I - A R||_inf < 1`；近似逆质量差时该条件不成立，判定保持不可验证。
+该上界不是逐元素误差证明，也不覆盖模型误差或输入本身的误差。幂迭代条件数仅用于诊断。
 
 ## 适用条件与已知局限
 
 ### 本库能做什么
-- 给出 κ 的**严格上界**（Gershgorin 圆盘定理，O(n)，有数学证明）
-- 给出 κ 的**下界估计**（幂迭代 / 自适应移位反幂迭代，可能低估）
-- 当严格上界 × 相对残差 < τ 时，给出 `NoContradictionFound`
-- 当任何下界估计 × 相对残差 > 容差时，给出 `Rejected`
+- 用 Gershgorin 圆盘定理给出 κ 的 O(n) **上界**（独立辅助接口）
+- 用 Neumann 级数给出 κ 的**严格上界**，用于三态判定中的肯定结论
+- 用区间 Newton / Krawczyk 给出解框的严格包含与矛盾证明
+- 当区间认证半径或严格误差上界不超过 τ 时，给出 `NoContradictionFound`
+- 当区间 Newton 证明无解或严格误差下界超过 τ 时，给出 `Rejected`
 
 ### 本库不能做什么
 - **不能证明解是正确的**
-- **不能给出紧的误差上界**（Gershgorin 在对角占优差时极松）
+- **不能保证误差上界紧**（Neumann 上界依赖近似逆质量，Gershgorin 上界可能更松）
 - 不能处理非 SPD 矩阵（非对称下特征值比不等于奇异值比，主动判为不可判定）
 - κ̂_lower 可能低估，**多起点估计一致也不能排除共同遗漏同一特征方向**
 
 ### 失效边界
-- κ̂ 接近 1/ε_mach（约 1e16）时失效，超阈值直接 Rejected
-- 谱密集矩阵（λ_{n−1}/λ_n ≈ 1）反幂迭代收敛慢，未收敛即拒判
+- Neumann 上界要求 `||I - A R||_inf < 1`；收缩条件失败时返回不可验证
+- 区间 Newton 需要包含候选解的初始框；无收缩或区间膨胀时返回不可验证
+- 谱密集矩阵（λ_{n−1}/λ_n ≈ 1）反幂迭代收敛慢，但该估计只用于诊断
 - Gershgorin 上界要求严格对角占优（min(a_ii − R_i) > 0），否则 κ̂_G 判为
   无意义并返回 None
 - 移位后矩阵条件数 > 1e8 判移位病态并置未收敛
@@ -287,12 +290,16 @@ fn verify_existing_solution() -> Unit {
 fn assess_credibility() -> Unit {
   let matrix : Array[Array[Float]] = [[4.0, 1.0], [1.0, 3.0]]
   let b : Array[Float] = [6.0, 7.0]
-  let x : Array[Float] = [1.000001, 2.000001]
+  let x : Array[Float] = [1.0, 2.0]
 
   let report = @verification.verify_solution_with_credibility(matrix, b, x)
   let verdict = @verification.CredibilityVerdict::label(report.verdict)
   println("verdict = \{verdict}")
-  println("kappa = \{report.condition_estimate.kappa}")
+  println("used_method = \{report.used_method.label()}")
+  match report.kappa_upper {
+    Some(kappa) => println("kappa_upper = \{kappa}")
+    None => println("kappa_upper = unavailable")
+  }
   match report.error_upper_bound {
     Some(bound) => println("error_upper_bound = \{bound}")
     None => println("error_upper_bound = unavailable")
@@ -301,10 +308,9 @@ fn assess_credibility() -> Unit {
 }
 ```
 
-该矩阵良态，残差也在容差内，因此 Gershgorin 严格上界可以支撑
-`NoContradictionFound`。对病态但 Gershgorin 误差上界仍低于阈值的案例，函数也可能给出
-`NoContradictionFound`；该结论仍不构成正确性保证。若幂迭代下界与相对残差的乘积达到 1，
-则会返回 `Rejected`，而不是接受残差很小的结果。
+对精确解，Neumann 级数严格误差上界不超过阈值，因此返回 `NoContradictionFound`，并记录
+`used_method = StrictKappaUpper`。该结论仍不构成正确性保证；若严格误差下界超过阈值，
+函数返回 `Rejected`。幂迭代条件数估计只作为诊断字段。
 
 ## 架构
 
@@ -413,9 +419,9 @@ MoonBit 生态中已有提供共轭梯度、结构化错误和残差范数的库
 - `SolverDiagnostic` 只定义数值失效的公共表达；求解器自身仍负责产生错误。
 - `solve` 是用于跑通闭环的参考实现，不是本库的主要价值。
 
-本项目的增量在于“残差能否支撑矛盾判定结论”的判定层：只有 Gershgorin 严格上界足够小时才给出
-`NoContradictionFound`，幂迭代下界只用于拒绝；估计不可靠或上界不够小时明确降级为不可判定，而不是把
-残差通过当作最终结论。
+本项目的增量在于“残差能否支撑矛盾判定结论”的判定层：只有区间 Newton 认证或 Neumann 严格误差上界
+支撑 `NoContradictionFound`；严格误差下界或区间矛盾才触发 `Rejected`。两条严格路径都无法决定时，
+明确降级为不可判定，而不是把残差通过当作最终结论。
 
 ## 贡献
 
@@ -438,8 +444,8 @@ moon test --target js
 
 - 新增 `estimate_condition_number` / `ConditionEstimate`，用幂迭代估计对称正定矩阵条件数。
 - 扩展 `ConditionEstimate`，增加多起点收敛、移位、最终残差与离散度诊断字段。
-- 新增 `verify_solution_with_credibility` / `CredibilityReport`，提供三态矛盾判定结论与 Gershgorin 严格误差上界。
-- 重写矛盾判定优先级：Gershgorin 严格上界支撑 `NoContradictionFound`，幂迭代下界只用于拒绝。
+- 新增 `verify_solution_with_credibility` / `CredibilityReport`，提供三态矛盾判定结论与严格验证方法字段。
+- 重写矛盾判定优先级：区间 Newton 或 Neumann 严格上界支撑 `NoContradictionFound`，幂迭代下界不参与判定。
 - 为最小特征值反幂迭代加入两阶段自适应移位，并对超过 `1.0e8` 的移位条件数标记未收敛。
 - 保留 `verify_solution`、`VerificationReport` 与既有求解器 API 不变。
 

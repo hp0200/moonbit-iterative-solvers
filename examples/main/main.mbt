@@ -55,6 +55,15 @@ fn print_credibility(report : @verification.CredibilityReport) -> Unit {
   )
   println("residual_norm     = \{report.residual_norm}")
   println("relative_residual = \{report.relative_residual}")
+  println("used_method       = \{report.used_method.label()}")
+  match report.kappa_upper {
+    Some(kappa) => println("kappa_upper       = \{kappa}")
+    None => println("kappa_upper       = unavailable")
+  }
+  match report.interval_radius {
+    Some(radius) => println("interval_radius   = \{radius}")
+    None => println("interval_radius   = unavailable")
+  }
   match report.error_upper_bound {
     Some(bound) => println("error_upper_bound = \{bound}")
     None => println("error_upper_bound = unavailable")
@@ -118,12 +127,12 @@ fn demonstrate_well_conditioned_system() -> Unit {
 ///|
 fn demonstrate_ill_conditioned_system() -> Unit {
   print_section(
-    "Demo 2: strict Gershgorin bound versus lower-bound rejection",
+    "Demo 2: strict Neumann bound versus strict lower-bound rejection",
   )
   println("A = diag(1, 1e-7), so kappa(A) is about 1e7.")
   println("b = [1, 1e-7]")
   println("The residual can pass. A NoContradictionFound result requires the")
-  println("strict Gershgorin upper bound, never the power-iteration lower bound.")
+  println("Neumann error upper bound, never the power-iteration lower bound.")
   let matrix : Array[Array[Float]] = [[1.0, 0.0], [0.0, 1.0e-7]]
   let b : Array[Float] = [1.0, 1.0e-7]
   match @solvers.solve(matrix, b) {
@@ -156,17 +165,17 @@ fn demonstrate_ill_conditioned_system() -> Unit {
           credibility.verdict,
         ) {
         println(
-          "Conclusion: the strict Gershgorin error bound passed; this is still not a correctness guarantee.",
+          "Conclusion: the strict Neumann error bound passed; this is still not a correctness guarantee.",
         )
       } else if @verification.CredibilityVerdict::is_rejected(
           credibility.verdict,
         ) {
         println(
-          "Conclusion: the residual or a lower-bound rejection test prevents acceptance.",
+          "Conclusion: interval Newton or the strict error lower bound prevents acceptance.",
         )
       } else {
         println(
-          "Conclusion: the condition estimate is not reliable enough for a residual-based verdict.",
+          "Conclusion: neither strict verification path could decide the verdict.",
         )
       }
     }

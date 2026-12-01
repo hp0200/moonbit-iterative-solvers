@@ -1,21 +1,37 @@
 ///|
 /// Three-state conclusion about whether a solution can be trusted.
 ///
-/// `NoContradictionFound` means the residual passed and the strict Gershgorin
-/// upper bound on the relative error is below the configured threshold. It is
-/// a falsification-layer result, not a correctness guarantee. `Rejected` means
-/// the residual failed, the lower condition estimate exceeds the reciprocal
-/// machine precision, or the lower-bound error product is at least one.
-/// `NotVerifiableFromResidual` means neither the strict upper bound nor the
-/// lower-bound rejection test establishes a verdict.
+/// `NoContradictionFound` means interval Newton certified a bounded box, or a
+/// strict Neumann-series error upper bound is below the configured threshold.
+/// It remains a falsification-layer result, not a correctness guarantee.
+/// `Rejected` is produced only by a Krawczyk contradiction or by a strict
+/// relative-error lower bound above the threshold. `NotVerifiableFromResidual`
+/// means neither strict path decides.
 pub(all) enum CredibilityVerdict {
   /// 本结论**不构成正确性保证**。它仅表示：在残差容差、条件数阈值、误差上界
-  /// 三重检验下，未发现足以否定该解的证据。肯定性结论由 Gershgorin 严格上界支撑；
-  /// 幂迭代下界不提供误差上界保证。
+  /// 三重检验下，未发现足以否定该解的证据。肯定性结论由区间 Newton 或
+  /// Neumann 级数严格上界支撑；幂迭代下界不参与判定。
   /// 本库定位是证伪层 / 矛盾检测层，只报真阳性，不声称避免假阳性。
   NoContradictionFound
   Rejected
   NotVerifiableFromResidual
+}
+
+///|
+/// Verification path that produced, or failed to produce, a verdict.
+pub(all) enum VerificationMethod {
+  IntervalNewton
+  StrictKappaUpper
+  None
+}
+
+///|
+pub fn VerificationMethod::label(self : VerificationMethod) -> String {
+  match self {
+    IntervalNewton => "IntervalNewton"
+    StrictKappaUpper => "StrictKappaUpper"
+    None => "None"
+  }
 }
 
 ///|
@@ -56,12 +72,11 @@ pub fn CredibilityVerdict::is_not_verifiable(self : CredibilityVerdict) -> Bool 
 ///|
 /// Credibility report for a candidate solution.
 ///
-/// `error_upper_bound` is present only for a `NoContradictionFound` verdict.
-/// It is the strict Gershgorin condition bound multiplied by the relative
-/// residual, expressed as `Double` so callers can inspect the bound without
-/// narrowing it back to `Float`. The lower-bound path based on power and
-/// shifted inverse iteration never supplies this field: κ̂_lower × 相对残差 is
-/// only a lower estimate of the true error, not an upper bound.
+/// `error_upper_bound` is present for `NoContradictionFound` produced by the
+/// strict Neumann path. It is the strictly rounded relative-error upper bound.
+/// `used_method` records the strict path. `kappa_upper` is the strict
+/// Neumann-series bound when available, and `interval_radius` is the certified
+/// Krawczyk box radius when interval Newton produced a bounded result.
 pub struct CredibilityReport {
   verdict : CredibilityVerdict
   residual_norm : Float
@@ -69,6 +84,9 @@ pub struct CredibilityReport {
   condition_estimate : ConditionEstimate
   error_upper_bound : Double?
   reason : String
+  used_method : VerificationMethod
+  kappa_upper : Float?
+  interval_radius : Float?
 }
 
 ///|
@@ -79,6 +97,9 @@ pub fn CredibilityReport::new(
   condition_estimate : ConditionEstimate,
   error_upper_bound : Double?,
   reason : String,
+  used_method : VerificationMethod,
+  kappa_upper : Float?,
+  interval_radius : Float?,
 ) -> CredibilityReport {
   {
     verdict,
@@ -87,23 +108,10 @@ pub fn CredibilityReport::new(
     condition_estimate,
     error_upper_bound,
     reason,
+    used_method,
+    kappa_upper,
+    interval_radius,
   }
-}
-
-///|
-fn unestimated_condition() -> ConditionEstimate {
-  ConditionEstimate::new(
-    positive_infinity(),
-    false,
-    false,
-    0.0,
-    0.0,
-    0,
-    false,
-    0.0,
-    positive_infinity().to_double(),
-    1.0,
-  )
 }
 
 ///|
@@ -125,136 +133,290 @@ fn sanitize_condition_threshold(value : Float) -> Float {
 }
 
 ///|
-let credibility_machine_epsilon : Double = 2.220446049250313e-16
-
-///|
-fn is_finite_double(value : Double) -> Bool {
-  !value.is_nan() && !value.is_inf()
+fn jacobi_inverse_approx(matrix : Array[Array[Float]]) -> Array[Array[Float]] {
+  let n = matrix.length()
+  let result : Array[Array[Float]] = Array::make(n, [])
+  for i = 0; i < n; i = i + 1 {
+    let row : Array[Float] = Array::make(n, 0.0)
+    if i < matrix[i].length() {
+      let diagonal = matrix[i][i]
+      if is_finite(diagonal) && diagonal != 0.0 {
+        let reciprocal : Float = 1.0 / diagonal
+        if is_finite(reciprocal) {
+          row[i] = reciprocal
+        }
+      }
+    }
+    result[i] = row
+  }
+  result
 }
 
 ///|
-/// Decide whether an independently computed residual supports a
-/// `NoContradictionFound` verdict.
+fn interval_box_contains_point(
+  box : IntervalVector,
+  point : Array[Float],
+) -> Bool {
+  if box.length() != point.length() {
+    return false
+  }
+  for i = 0; i < point.length(); i = i + 1 {
+    let value = box.values[i]
+    if point[i] < value.lower || point[i] > value.upper {
+      return false
+    }
+  }
+  true
+}
+
+///|
+fn strict_kappa_report(
+  matrix : Array[Array[Float]],
+  b : Array[Float],
+  x : Array[Float],
+  residual_norm : Float,
+  relative_residual : Float,
+  estimate : ConditionEstimate,
+  inverse_approx : Array[Array[Float]],
+  interval_radius : Float?,
+  threshold : Float,
+) -> CredibilityReport {
+  match compute_kappa_upper(matrix, inverse_approx) {
+    Option::None =>
+      CredibilityReport::new(
+        NotVerifiableFromResidual,
+        residual_norm,
+        relative_residual,
+        estimate,
+        Option::None,
+        "Neumann 级数严格条件数上界不可用（||I - A R||_inf >= 1 或输入无效），无法完成严格判定。",
+        VerificationMethod::None,
+        Option::None,
+        interval_radius,
+      )
+    Some(kappa_upper) => {
+      let lower = strict_residual_bound(
+        matrix, b, x, inverse_approx, kappa_upper,
+      )
+      let upper = strict_error_upper_bound(
+        matrix, b, x, inverse_approx, kappa_upper,
+      )
+      if lower > threshold {
+        CredibilityReport::new(
+          Rejected,
+          residual_norm,
+          relative_residual,
+          estimate,
+          Option::None,
+          "严格相对误差下界 \{lower.to_string()} 超过阈值 \{threshold.to_string()}（kappa_upper = \{kappa_upper.to_string()}）。",
+          VerificationMethod::StrictKappaUpper,
+          Some(kappa_upper),
+          interval_radius,
+        )
+      } else if upper <= threshold {
+        CredibilityReport::new(
+          NoContradictionFound,
+          residual_norm,
+          relative_residual,
+          estimate,
+          Some(upper.to_double()),
+          "Neumann 级数严格相对误差上界 \{upper.to_string()} 不超过阈值 \{threshold.to_string()}，未发现矛盾（kappa_upper = \{kappa_upper.to_string()}）。本结论不构成正确性保证。",
+          VerificationMethod::StrictKappaUpper,
+          Some(kappa_upper),
+          interval_radius,
+        )
+      } else {
+        CredibilityReport::new(
+          NotVerifiableFromResidual,
+          residual_norm,
+          relative_residual,
+          estimate,
+          Option::None,
+          "严格相对误差区间 [\{lower.to_string()}, \{upper.to_string()}] 跨越阈值 \{threshold.to_string()}，无法判定。",
+          VerificationMethod::StrictKappaUpper,
+          Some(kappa_upper),
+          interval_radius,
+        )
+      }
+    }
+  }
+}
+
+///|
+/// Verify a candidate solution with strict interval and Neumann paths.
 ///
-/// 只有 Gershgorin 严格上界能支撑肯定性结论（NoContradictionFound）；
-/// 幂迭代下界仅用于 Rejected 判定（下界超容差则真实误差必然超容差，
-/// 可安全拒绝）。
+/// The state machine is:
+/// 1. If an `initial_box` is supplied and contains `x`, try Krawczyk interval
+///    Newton. `ProvenBounded` with radius at most `threshold` yields
+///    `NoContradictionFound`; `ProvenContradiction` yields `Rejected`; any
+///    other result proceeds to step 2.
+/// 2. With `R = inverse_approx` (or a diagonal Jacobi approximation when R is
+///    omitted), compute the strict Neumann bound `kappa_upper`. A strict
+///    relative-error lower bound above `threshold` yields `Rejected`; a strict
+///    upper bound at most `threshold` yields `NoContradictionFound`; otherwise
+///    the result is `NotVerifiableFromResidual`.
 ///
-/// κ̂_lower × 相对残差 是真实误差**下界**的估计，不是上界。
-/// 真实误差可能显著大于此值。**本路径不提供误差上界保证**，
-/// 仅用于 Rejected 判定。
+/// The lower and upper error bounds are distinct. A single one-sided scalar
+/// cannot both certify acceptance and reject without losing soundness.
 ///
-/// The decision order is fixed:
-/// 1. Recompute `r = b - Ax`; a relative residual above the tolerance is
-///    `Rejected`.
-/// 2. Estimate the lower condition number `kappa_lower` with the multi-start
-///    power and shifted inverse iterations. If it exceeds `1 / eps_mach`,
-///    return `Rejected`.
-/// 3. Compute the Gershgorin upper bound `kappa_upper`. If it is present and
-///    `kappa_upper * relative_residual < condition_threshold`, return
-///    `NoContradictionFound`.
-/// 4. If `kappa_lower * relative_residual >= 1`, return `Rejected`.
-/// 5. Otherwise return `NotVerifiableFromResidual`.
-///
-/// Malformed, ragged, or non-finite inputs remain
-/// `NotVerifiableFromResidual` because the residual is not well defined. The
-/// default residual tolerance is `verification_tolerance`, and the default
-/// bound threshold is `default_condition_threshold`.
+/// `tolerance` is the threshold used by both strict paths. The legacy
+/// `condition_threshold` named argument is accepted as a fallback when
+/// `tolerance` is omitted. The condition estimate is diagnostic only and never
+/// decides the verdict.
 pub fn verify_solution_with_credibility(
   matrix : Array[Array[Float]],
   b : Array[Float],
   x : Array[Float],
+  inverse_approx? : Array[Array[Float]],
+  initial_box? : IntervalVector,
+  interval_max_iter? : Int32,
   tolerance? : Float,
   condition_threshold? : Float,
 ) -> CredibilityReport {
-  let residual_tolerance = match tolerance {
+  let threshold = match tolerance {
     Some(value) => sanitize_residual_tolerance(value)
-    None => verification_tolerance
+    Option::None =>
+      match condition_threshold {
+        Some(value) => sanitize_condition_threshold(value)
+        Option::None => verification_tolerance
+      }
   }
-  let threshold = match condition_threshold {
-    Some(value) => sanitize_condition_threshold(value)
-    None => default_condition_threshold
+  let max_iter = match interval_max_iter {
+    Some(value) => if value > 0 { value } else { 20 }
+    Option::None => 20
   }
+  let estimate = estimate_condition_number(matrix)
   match verify_solution_with_diagnostic(matrix, b, x) {
     Err(diagnostic) => {
       let code = @diagnostics.SolverDiagnostic::error_code(diagnostic)
       let message = @diagnostics.SolverDiagnostic::message(diagnostic)
-      let estimate = estimate_condition_number_with_threshold(matrix, threshold)
       CredibilityReport::new(
         NotVerifiableFromResidual,
         positive_infinity(),
         positive_infinity(),
         estimate,
-        None,
-        "Input is not verifiable (\{code}): \{message} A residual check cannot support acceptance.",
+        Option::None,
+        "Input is not verifiable (\{code}): \{message} No strict verification path is available.",
+        VerificationMethod::None,
+        Option::None,
+        Option::None,
       )
     }
     Ok(report) => {
-      let relative = report.relative_error
-      if !is_finite(relative) || relative > residual_tolerance {
-        CredibilityReport::new(
-          Rejected,
-          report.residual_norm,
-          relative,
-          unestimated_condition(),
-          None,
-          "Residual exceeds tolerance; the solution does not satisfy the equation.",
-        )
-      } else {
-        let estimate = estimate_condition_number_with_threshold(
-          matrix, threshold,
-        )
-        let kappa_lower = estimate.kappa.to_double()
-        let relative_double = relative.to_double()
-        if !is_finite_double(kappa_lower) ||
-          kappa_lower > 1.0 / credibility_machine_epsilon {
-          return CredibilityReport::new(
-            Rejected,
-            report.residual_norm,
-            relative,
-            estimate,
-            None,
-            "条件数下界估计超过机器精度倒数，矩阵接近奇异（kappa_lower > 1 / eps_mach）; a residual-based error bound cannot support acceptance.",
-          )
-        }
-        let gershgorin = gershgorin_bound(matrix)
-        match gershgorin.kappa_upper {
-          Some(kappa_upper) => {
-            let upper_bound = kappa_upper * relative_double
-            if is_finite_double(upper_bound) &&
-              upper_bound < threshold.to_double() {
-              return CredibilityReport::new(
-                NoContradictionFound,
-                report.residual_norm,
-                relative,
-                estimate,
-                Some(upper_bound),
-                "残差达标，Gershgorin 条件数严格上界为 \{kappa_upper.to_string()}，误差上界 \{upper_bound.to_string()} 低于阈值，未发现矛盾（strict Gershgorin upper bound; NoContradictionFound）。本结论不构成正确性保证。",
-              )
-            }
+      let approximate_inverse = match inverse_approx {
+        Some(value) => value
+        Option::None => jacobi_inverse_approx(matrix)
+      }
+      match initial_box {
+        Some(box) => {
+          if !interval_box_contains_point(box, x) {
+            return strict_kappa_report(
+              matrix,
+              b,
+              x,
+              report.residual_norm,
+              report.relative_error,
+              estimate,
+              approximate_inverse,
+              Option::None,
+              threshold,
+            )
           }
-          None => ()
+          let matrix_intervals = match real_matrix_as_intervals(matrix) {
+            Ok(value) => value
+            Err(_) =>
+              return strict_kappa_report(
+                matrix,
+                b,
+                x,
+                report.residual_norm,
+                report.relative_error,
+                estimate,
+                approximate_inverse,
+                Option::None,
+                threshold,
+              )
+          }
+          let b_intervals = point_interval_vector(b)
+          match
+            interval_newton(
+              matrix_intervals, b_intervals, approximate_inverse, box, max_iter,
+              threshold,
+            ) {
+            ProvenBounded(certified) => {
+              let radius = match certified.norm_inf() {
+                Ok(value) => value
+                Err(_) => positive_infinity()
+              }
+              let stored_radius = if is_finite(radius) {
+                Some(radius)
+              } else {
+                Option::None
+              }
+              if is_finite(radius) && radius <= threshold {
+                CredibilityReport::new(
+                  NoContradictionFound,
+                  report.residual_norm,
+                  report.relative_error,
+                  estimate,
+                  Option::None,
+                  "区间 Newton 证明解位于半径 \{radius.to_string()} 的区间框内，不超过阈值 \{threshold.to_string()}，未发现矛盾。本结论不构成正确性保证。",
+                  VerificationMethod::IntervalNewton,
+                  Option::None,
+                  stored_radius,
+                )
+              } else {
+                strict_kappa_report(
+                  matrix,
+                  b,
+                  x,
+                  report.residual_norm,
+                  report.relative_error,
+                  estimate,
+                  approximate_inverse,
+                  stored_radius,
+                  threshold,
+                )
+              }
+            }
+            ProvenContradiction =>
+              CredibilityReport::new(
+                Rejected,
+                report.residual_norm,
+                report.relative_error,
+                estimate,
+                Option::None,
+                "区间 Newton 在给定初始框内发现 X ∩ K(X) = ∅，证明该框内无解。",
+                VerificationMethod::IntervalNewton,
+                Option::None,
+                Option::None,
+              )
+            NotVerifiable =>
+              strict_kappa_report(
+                matrix,
+                b,
+                x,
+                report.residual_norm,
+                report.relative_error,
+                estimate,
+                approximate_inverse,
+                Option::None,
+                threshold,
+              )
+          }
         }
-        let lower_bound = kappa_lower * relative_double
-        if !is_finite_double(lower_bound) || lower_bound >= 1.0 {
-          CredibilityReport::new(
-            Rejected,
+        Option::None =>
+          strict_kappa_report(
+            matrix,
+            b,
+            x,
             report.residual_norm,
-            relative,
+            report.relative_error,
             estimate,
-            None,
-            "条件数下界估计与相对残差之积 >= 1，误差下界已使扰动理论失效（kappa_lower * relative_residual >= 1）; reject acceptance.",
+            approximate_inverse,
+            Option::None,
+            threshold,
           )
-        } else {
-          CredibilityReport::new(
-            NotVerifiableFromResidual,
-            report.residual_norm,
-            relative,
-            estimate,
-            None,
-            "Gershgorin 严格上界不可用或未低于阈值，且条件数下界误差乘积小于 1，无法给出肯定性结论（neither the strict upper bound nor the lower-bound rejection test decides）.",
-          )
-        }
       }
     }
   }

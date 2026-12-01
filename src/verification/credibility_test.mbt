@@ -1,303 +1,401 @@
 ///|
-fn close_enough(left : Float, right : Float, tolerance : Float) -> Bool {
-  Float::abs(left - right) <= tolerance
+fn interval_vector_contains_point(
+  box : @verification.IntervalVector,
+  point : Array[Float],
+) -> Bool {
+  if box.length() != point.length() {
+    return false
+  }
+  for i = 0; i < point.length(); i = i + 1 {
+    if point[i] < box.values[i].lower || point[i] > box.values[i].upper {
+      return false
+    }
+  }
+  true
 }
 
 ///|
-test "no-contradiction verdict for a well-conditioned SPD system" {
-  let matrix : Array[Array[Float]] = [[4.0, 1.0], [1.0, 3.0]]
-  let b : Array[Float] = [6.0, 7.0]
-  let x : Array[Float] = [1.000001, 2.000001]
-  let report = @verification.verify_solution_with_credibility(matrix, b, x)
+// 数学依据：A = diag(2, 4) 是良态 SPD 矩阵，R 取其精确逆 diag(1/2, 1/4)。
+// 因而 I - A R = 0，Krawczyk 像在一步内退化为精确解 x* = (2, 2)。
+// 从宽框 [-10, 10]^2 出发，K(X) 严格位于 X 内部，满足 Krawczyk 唯一性前提。
+// 期望路径：Interval Newton -> ProvenBounded；集成判定 -> NoContradictionFound。
+test "interval newton converges from a wide box" {
+  let matrix : Array[Array[@verification.Interval]] = [
+    [
+      @verification.Interval::new(2.0, 2.0),
+      @verification.Interval::new(0.0, 0.0),
+    ],
+    [
+      @verification.Interval::new(0.0, 0.0),
+      @verification.Interval::new(4.0, 4.0),
+    ],
+  ]
+  let b = @verification.IntervalVector::new([
+    @verification.Interval::new(4.0, 4.0),
+    @verification.Interval::new(8.0, 8.0),
+  ])
+  let inverse_approx : Array[Array[Float]] = [[0.5, 0.0], [0.0, 0.25]]
+  let initial_box = @verification.IntervalVector::new([
+    @verification.Interval::new(-10.0, 10.0),
+    @verification.Interval::new(-10.0, 10.0),
+  ])
+  let exact : Array[Float] = [2.0, 2.0]
+  match
+    @verification.interval_newton(
+      matrix, b, inverse_approx, initial_box, 50, 1.0e-6,
+    ) {
+    ProvenBounded(final_box) => {
+      assert_true(interval_vector_contains_point(final_box, exact))
+      match final_box.norm_inf() {
+        Ok(radius) => assert_true(radius <= 1.0e-4)
+        Err(_) => abort("the proven box must have a finite radius")
+      }
+    }
+    ProvenContradiction =>
+      abort("a well-conditioned exact system is not contradictory")
+    NotVerifiable =>
+      abort("Krawczyk contraction should prove the exact solution")
+  }
+
+  let real_matrix : Array[Array[Float]] = [[2.0, 0.0], [0.0, 4.0]]
+  let real_b : Array[Float] = [4.0, 8.0]
+  let report = @verification.verify_solution_with_credibility(
+    real_matrix,
+    real_b,
+    exact,
+    inverse_approx~,
+    initial_box~,
+    tolerance=1.0e-4,
+  )
   assert_true(
     @verification.CredibilityVerdict::is_no_contradiction_found(report.verdict),
   )
-  assert_true(report.relative_residual <= @verification.verification_tolerance)
-  assert_true(report.condition_estimate.estimable)
-  assert_true(report.condition_estimate.is_well_conditioned)
+  assert_eq(report.used_method.label(), "IntervalNewton")
+  match report.interval_radius {
+    Some(radius) => assert_true(radius <= 1.0e-4)
+    None => abort("the interval path must record the certified radius")
+  }
+}
+
+///|
+// 数学依据：A = [1]，b = [3]，精确解为 x* = 3。候选 x_hat = 0.5 位于框 [0, 1]。
+// 此时 K([0, 1]) = [3, 3]，与 [0, 1] 的交集为空，故该框内无解；候选点也在框内，
+// 因此候选解被区间矛盾证明否定。
+// 期望路径：Interval Newton -> ProvenContradiction / Rejected。
+test "interval newton contradiction rejects a large-residual candidate" {
+  let matrix : Array[Array[@verification.Interval]] = [
+    [@verification.Interval::new(1.0, 1.0)],
+  ]
+  let b = @verification.IntervalVector::new([
+    @verification.Interval::new(3.0, 3.0),
+  ])
+  let inverse_approx : Array[Array[Float]] = [[1.0]]
+  let initial_box = @verification.IntervalVector::new([
+    @verification.Interval::new(0.0, 1.0),
+  ])
+  match
+    @verification.interval_newton(
+      matrix, b, inverse_approx, initial_box, 20, 1.0e-6,
+    ) {
+    ProvenContradiction => ()
+    ProvenBounded(_) =>
+      abort("a box excluding the exact solution cannot be proven bounded")
+    NotVerifiable =>
+      abort("the disjoint intersection must prove a contradiction")
+  }
+
+  let real_matrix : Array[Array[Float]] = [[1.0]]
+  let real_b : Array[Float] = [3.0]
+  let candidate : Array[Float] = [0.5]
+  let report = @verification.verify_solution_with_credibility(
+    real_matrix,
+    real_b,
+    candidate,
+    inverse_approx~,
+    initial_box~,
+    tolerance=1.0e-6,
+  )
+  assert_true(@verification.CredibilityVerdict::is_rejected(report.verdict))
+  assert_eq(report.used_method.label(), "IntervalNewton")
+}
+
+///|
+// 数学依据：A = diag(1, 1e-4)、R = diag(1, 1e4)，所以 A R = I、||I - A R|| = 0 < 1。
+// Neumann 上界给出 kappa_upper = ||A||_inf ||R||_inf = 1e4，矩阵病态但收缩条件成立。
+// 候选 x_hat = (1.1, 1) 的残差为 0.1；严格误差下界约为
+// ||r|| / (kappa_upper ||b||) ≈ 1e-5，高于阈值 1e-6，因此只能拒绝。
+// 期望路径：StrictKappaUpper -> Rejected。
+test "strict kappa upper path rejects when the lower bound exceeds threshold" {
+  let matrix : Array[Array[Float]] = [[1.0, 0.0], [0.0, 1.0e-4]]
+  let b : Array[Float] = [1.0, 1.0e-4]
+  let candidate : Array[Float] = [1.1, 1.0]
+  let inverse_approx : Array[Array[Float]] = [[1.0, 0.0], [0.0, 1.0e4]]
+  match @verification.compute_kappa_upper(matrix, inverse_approx) {
+    Some(kappa) => assert_true(kappa > 1.0e3)
+    None => abort("||I - A R|| < 1 must produce a strict kappa upper bound")
+  }
+  let report = @verification.verify_solution_with_credibility(
+    matrix,
+    b,
+    candidate,
+    inverse_approx~,
+    tolerance=1.0e-6,
+  )
+  assert_true(@verification.CredibilityVerdict::is_rejected(report.verdict))
+  assert_eq(report.used_method.label(), "StrictKappaUpper")
+  match report.kappa_upper {
+    Some(kappa) => assert_true(kappa > 1.0e3)
+    None => abort("rejection by this path must record kappa_upper")
+  }
   match report.error_upper_bound {
-    Some(bound) => assert_true(bound > 0.0 && bound < 1.0e-3)
+    Some(_) =>
+      abort("a rejected candidate must not expose an error upper bound")
+    None => ()
+  }
+}
+
+///|
+// 数学依据：与上一测试相同，A R = I，因此 Neumann 严格上界可用且 kappa_upper ≈ 1e4。
+// 精确解 x = (1, 1) 的数学残差为零；区间向外舍入只产生机器 epsilon 量级的残差，
+// 乘上 kappa_upper 后仍小于 1e-2，严格误差上界支撑肯定结论。
+// 期望路径：StrictKappaUpper -> NoContradictionFound。
+test "strict kappa upper path accepts within threshold" {
+  let matrix : Array[Array[Float]] = [[1.0, 0.0], [0.0, 1.0e-4]]
+  let b : Array[Float] = [1.0, 1.0e-4]
+  let exact : Array[Float] = [1.0, 1.0]
+  let inverse_approx : Array[Array[Float]] = [[1.0, 0.0], [0.0, 1.0e4]]
+  let report = @verification.verify_solution_with_credibility(
+    matrix,
+    b,
+    exact,
+    inverse_approx~,
+    tolerance=1.0e-2,
+  )
+  assert_true(
+    @verification.CredibilityVerdict::is_no_contradiction_found(report.verdict),
+  )
+  assert_eq(report.used_method.label(), "StrictKappaUpper")
+  match report.kappa_upper {
+    Some(kappa) => assert_true(kappa > 1.0e3)
+    None => abort("acceptance by this path must record kappa_upper")
+  }
+  match report.error_upper_bound {
+    Some(bound) => assert_true(bound >= 0.0 && bound <= 1.0e-2)
     None =>
-      abort(
-        "expected a numeric error upper bound for a no-contradiction verdict",
-      )
+      abort("strict acceptance must record its relative-error upper bound")
   }
-  assert_true(report.reason.contains("Gershgorin"))
-  assert_true(report.reason.contains("严格上界"))
-}
-
-///|
-test "ill-conditioned exact solve can still satisfy the strict Gershgorin bound" {
-  let matrix : Array[Array[Float]] = [[1.0, 0.0], [0.0, 1.0e-7]]
-  let b : Array[Float] = [1.0, 1.0e-7]
-  let x : Array[Float] = [1.0, 1.0]
-  let report = @verification.verify_solution_with_credibility(matrix, b, x)
-  assert_true(
-    @verification.CredibilityVerdict::is_no_contradiction_found(report.verdict),
-  )
-  assert_true(report.condition_estimate.estimable)
-  assert_true(report.condition_estimate.kappa > 1.0e6)
-  assert_false(report.condition_estimate.is_well_conditioned)
-  assert_true(report.reason.contains("Gershgorin"))
-  match report.error_upper_bound {
-    Some(bound) => assert_true(bound < 1.0)
-    None => abort("a no-contradiction verdict must expose the Gershgorin bound")
-  }
-}
-
-///|
-test "lower-bound error product at least one is rejected" {
-  let matrix : Array[Array[Float]] = [[1.0, 0.0], [0.0, 1.0e-6]]
-  let b : Array[Float] = [1.0, 1.0e-6]
-  let x : Array[Float] = [1.0, 6.0]
-  let report = @verification.verify_solution_with_credibility(
-    matrix,
-    b,
-    x,
-    condition_threshold=1.0,
-  )
-  assert_true(@verification.CredibilityVerdict::is_rejected(report.verdict))
-  assert_true(report.relative_residual <= @verification.verification_tolerance)
-  match report.error_upper_bound {
-    Some(_) => abort("a rejected verdict must not expose an error bound")
-    None => ()
-  }
-  assert_true(report.reason.contains("下界"))
-}
-
-///|
-test "bound above threshold but below one is not verifiable" {
-  let matrix : Array[Array[Float]] = [[4.0, 1.0], [1.0, 3.0]]
-  let b : Array[Float] = [6.0, 7.0]
-  let x : Array[Float] = [1.000001, 2.000001]
-  let report = @verification.verify_solution_with_credibility(
-    matrix,
-    b,
-    x,
-    condition_threshold=1.0e-9,
-  )
-  assert_true(
-    @verification.CredibilityVerdict::is_not_verifiable(report.verdict),
-  )
-  assert_true(report.reason.contains("Gershgorin"))
-  match report.error_upper_bound {
-    Some(_) => abort("an unverifiable verdict must not expose an error bound")
-    None => ()
-  }
-}
-
-///|
-test "unbounded lower condition estimate rejects before the Gershgorin check" {
-  let matrix : Array[Array[Float]] = [
-    [2.0, 0.0, 0.0],
-    [0.0, 1.0, 0.0],
-    [0.0, 0.0, 1.011],
-  ]
-  let b : Array[Float] = [2.0, 1.0, 1.011]
-  let x : Array[Float] = [1.0, 1.0, 1.0]
-  let report = @verification.verify_solution_with_credibility(matrix, b, x)
-  assert_true(@verification.CredibilityVerdict::is_rejected(report.verdict))
-  assert_false(report.condition_estimate.converged)
-  assert_true(report.reason.contains("机器精度"))
-}
-
-///|
-test "non-symmetric matrix has no usable lower condition estimate" {
-  let matrix : Array[Array[Float]] = [[1.0, 2.0], [0.0, 1.0]]
-  let b : Array[Float] = [3.0, 1.0]
-  let x : Array[Float] = [1.0, 1.0]
-  let report = @verification.verify_solution_with_credibility(matrix, b, x)
-  assert_false(report.condition_estimate.estimable)
-  assert_true(@verification.CredibilityVerdict::is_rejected(report.verdict))
-  assert_true(report.reason.contains("机器精度"))
-  assert_true(report.condition_estimate.kappa.is_inf())
-}
-
-///|
-test "residual above tolerance is rejected" {
-  let matrix : Array[Array[Float]] = [[2.0, 0.0], [0.0, 3.0]]
-  let b : Array[Float] = [2.0, 3.0]
-  let x : Array[Float] = [0.0, 0.0]
-  let report = @verification.verify_solution_with_credibility(matrix, b, x)
-  assert_true(@verification.CredibilityVerdict::is_rejected(report.verdict))
-  assert_true(report.relative_residual > @verification.verification_tolerance)
-  assert_false(report.condition_estimate.estimable)
-  match report.error_upper_bound {
-    Some(_) => abort("a rejected solution must not expose a credibility bound")
-    None => ()
-  }
-}
-
-///|
-test "power iteration estimates known diagonal eigenvalues" {
-  let matrix : Array[Array[Float]] = [[2.0, 0.0], [0.0, 5.0]]
-  let estimate = @verification.estimate_condition_number(matrix)
-  assert_true(estimate.estimable)
-  assert_true(estimate.converged)
-  assert_true(close_enough(estimate.lambda_max, 5.0, 1.0e-2))
-  assert_true(close_enough(estimate.lambda_min, 2.0, 1.0e-2))
-  assert_true(close_enough(estimate.kappa, 2.5, 1.0e-2))
-  assert_true(estimate.iterations > 0)
-  assert_true(estimate.is_well_conditioned)
-  assert_true(estimate.sigma_used > 0.0)
-  assert_true(estimate.sigma_used < estimate.lambda_max.to_double())
-  assert_true(estimate.residual >= 0.0 && estimate.residual < 1.0e-3)
-  assert_true(estimate.spread >= 1.0 && estimate.spread < 2.0)
-}
-
-///|
-test "non-converged smallest-eigenvalue estimate exposes diagnostics" {
-  let matrix : Array[Array[Float]] = [
-    [2.0, 0.0, 0.0],
-    [0.0, 1.0, 0.0],
-    [0.0, 0.0, 1.011],
-  ]
-  let estimate = @verification.estimate_condition_number(matrix)
-  assert_false(estimate.converged)
-  assert_false(estimate.estimable)
-  assert_true(estimate.sigma_used == 0.0)
-  assert_true(estimate.residual > 0.0)
-  assert_true(estimate.spread >= 1.0)
-}
-
-///|
-test "adaptive shift uses a non-zero shift for a tiny smallest eigenvalue" {
-  let matrix : Array[Array[Float]] = [
-    [1.0e-15, 0.0, 0.0],
-    [0.0, 1.0, 0.0],
-    [0.0, 0.0, 2.0],
-  ]
-  let estimate = @verification.estimate_condition_number(matrix)
-  assert_true(estimate.sigma_used > 0.0)
-  assert_true(estimate.sigma_used < 1.0e-12)
-}
-
-///|
-test "pathological adaptive shift is reported as non-converged" {
-  let matrix : Array[Array[Float]] = [
-    [1.0e-8, 0.0, 0.0],
-    [0.0, 1.0, 0.0],
-    [0.0, 0.0, 2.0],
-  ]
-  let estimate = @verification.estimate_condition_number(matrix)
-  assert_true(estimate.sigma_used > 0.0)
-  assert_false(estimate.converged)
-  assert_false(estimate.estimable)
-}
-
-///|
-test "two-stage inverse iteration converges inside the full budget" {
-  let matrix : Array[Array[Float]] = [
-    [1.0e-3, 0.0, 0.0],
-    [0.0, 1.25e-3, 0.0],
-    [0.0, 0.0, 2.0],
-  ]
-  let estimate = @verification.estimate_condition_number(matrix)
-  assert_true(estimate.converged)
-  assert_true(estimate.estimable)
-  assert_true(close_enough(estimate.lambda_min, 1.0e-3, 1.0e-5))
-  assert_true(estimate.iterations < @verification.condition_max_iterations)
-}
-
-///|
-test "degenerate boundary inputs return a state without panicking" {
-  let zero : Array[Array[Float]] = [[0.0, 0.0], [0.0, 0.0]]
-  let zero_estimate = @verification.estimate_condition_number(zero)
-  assert_false(zero_estimate.estimable)
-  assert_false(zero_estimate.converged)
-  assert_true(zero_estimate.kappa.is_inf())
-  let zero_report = @verification.verify_solution_with_credibility(
-    zero,
-    [0.0, 0.0],
-    [0.0, 0.0],
-  )
-  assert_true(
-    @verification.CredibilityVerdict::is_rejected(zero_report.verdict),
-  )
-
-  let scalar : Array[Array[Float]] = [[4.0]]
-  let scalar_estimate = @verification.estimate_condition_number(scalar)
-  assert_true(scalar_estimate.estimable)
-  assert_true(scalar_estimate.converged)
-  assert_true(close_enough(scalar_estimate.kappa, 1.0, 1.0e-3))
-  assert_true(scalar_estimate.residual < 1.0e-3)
-  let scalar_report = @verification.verify_solution_with_credibility(
-    scalar,
-    [8.0],
-    [2.0],
-  )
-  assert_true(
-    @verification.CredibilityVerdict::is_no_contradiction_found(
-      scalar_report.verdict,
-    ),
-  )
-
-  let nan_matrix : Array[Array[Float]] = [
-    [Float::reinterpret_from_int(0x7FC00000), 0.0],
-    [0.0, 1.0],
-  ]
-  let nan_estimate = @verification.estimate_condition_number(nan_matrix)
-  assert_false(nan_estimate.estimable)
-  assert_false(nan_estimate.converged)
-  let nan_report = @verification.verify_solution_with_credibility(
-    nan_matrix,
-    [1.0, 1.0],
-    [1.0, 1.0],
-  )
-  assert_true(
-    @verification.CredibilityVerdict::is_not_verifiable(nan_report.verdict),
-  )
-}
-
-///|
-test "lower_bound_only_used_for_rejection" {
-  let matrix : Array[Array[Float]] = [[2.0, 2.5], [2.5, 5.0]]
-  let b : Array[Float] = [4.5, 7.5]
-  let x : Array[Float] = [1.0, 1.0]
-  let bound = @verification.gershgorin_bound(matrix)
-  match bound.kappa_upper {
-    Some(_) => abort("expected Gershgorin kappa to be unavailable")
-    None => ()
-  }
-  let report = @verification.verify_solution_with_credibility(matrix, b, x)
-  assert_true(report.condition_estimate.estimable)
-  assert_true(report.condition_estimate.kappa < 100.0)
-  assert_eq(report.verdict.label(), "NotVerifiableFromResidual")
-  assert_false(
-    @verification.CredibilityVerdict::is_no_contradiction_found(report.verdict),
-  )
-}
-
-///|
-test "no_contradiction_found_not_a_guarantee" {
-  let matrix : Array[Array[Float]] = [[4.0, 1.0], [1.0, 3.0]]
-  let b : Array[Float] = [6.0, 7.0]
-  let x : Array[Float] = [1.0, 2.0]
-  let report = @verification.verify_solution_with_credibility(matrix, b, x)
-  assert_true(
-    @verification.CredibilityVerdict::is_no_contradiction_found(report.verdict),
-  )
   assert_true(report.reason.contains("不构成正确性保证"))
 }
 
 ///|
-test "gershgorin_strict_upper_bound_supports_positive" {
-  let matrix : Array[Array[Float]] = [[4.0, 1.0], [1.0, 3.0]]
-  let b : Array[Float] = [6.0, 7.0]
-  let x : Array[Float] = [1.000001, 2.000001]
-  let report = @verification.verify_solution_with_credibility(matrix, b, x)
-  let bound = @verification.gershgorin_bound(matrix)
-  match bound.kappa_upper {
-    Some(kappa) => {
-      let error_bound = kappa * report.relative_residual.to_double()
-      assert_true(
-        error_bound < @verification.default_condition_threshold.to_double(),
-      )
-    }
-    None => abort("expected a Gershgorin condition-number upper bound")
+// 数学依据：A = diag(1, 1e-12) 极病态；取 R = 0，则 ||I - A R||_inf = ||I||_inf = 1，
+// 不满足 Neumann 级数严格收缩条件，compute_kappa_upper 必须返回 None。
+// 同一 R 使 Krawczyk 算子退化为 K(X) = X，区间不会收缩，interval_newton 返回 NotVerifiable。
+// 期望路径：Interval Newton 不收敛 -> StrictKappaUpper 不可用 -> NotVerifiableFromResidual。
+test "unverifiable when neither strict path can decide" {
+  let matrix : Array[Array[@verification.Interval]] = [
+    [
+      @verification.Interval::new(1.0, 1.0),
+      @verification.Interval::new(0.0, 0.0),
+    ],
+    [
+      @verification.Interval::new(0.0, 0.0),
+      @verification.Interval::new(1.0e-12, 1.0e-12),
+    ],
+  ]
+  let b = @verification.IntervalVector::new([
+    @verification.Interval::new(1.0, 1.0),
+    @verification.Interval::new(1.0e-12, 1.0e-12),
+  ])
+  let zero_inverse : Array[Array[Float]] = [[0.0, 0.0], [0.0, 0.0]]
+  let initial_box = @verification.IntervalVector::new([
+    @verification.Interval::new(-2.0, 2.0),
+    @verification.Interval::new(-2.0, 2.0),
+  ])
+  match
+    @verification.interval_newton(
+      matrix, b, zero_inverse, initial_box, 10, 1.0e-6,
+    ) {
+    NotVerifiable => ()
+    ProvenBounded(_) => abort("R = 0 cannot contract the Krawczyk operator")
+    ProvenContradiction => abort("K(X) = X is not disjoint from X")
   }
-  assert_eq(report.verdict.label(), "NoContradictionFound")
+
+  let real_matrix : Array[Array[Float]] = [[1.0, 0.0], [0.0, 1.0e-12]]
+  let real_b : Array[Float] = [1.0, 1.0e-12]
+  let candidate : Array[Float] = [1.0, 1.0]
+  match @verification.compute_kappa_upper(real_matrix, zero_inverse) {
+    Some(_) => abort("||I - A R|| = 1 must not produce a kappa bound")
+    None => ()
+  }
+  let report = @verification.verify_solution_with_credibility(
+    real_matrix,
+    real_b,
+    candidate,
+    inverse_approx=zero_inverse,
+    initial_box~,
+    interval_max_iter=10,
+    tolerance=1.0e-6,
+  )
+  assert_true(
+    @verification.CredibilityVerdict::is_not_verifiable(report.verdict),
+  )
+  assert_eq(report.used_method.label(), "None")
+  match report.kappa_upper {
+    Some(_) => abort("unavailable strict kappa must remain None")
+    None => ()
+  }
+}
+
+///|
+// 数学依据：A = diag(2, 4)、b = (4, 8)，精确解 x = (2, 2) 满足 b - A x = 0。
+// 选择 R = A^{-1} 后 ||I - A R|| = 0，Neumann 严格上界可用；零数学残差使严格误差下界为零，
+// 不可能超过任何非负阈值。因此该输入只能得到 NoContradictionFound 或不可验证，绝不能被拒绝。
+// 期望路径：StrictKappaUpper -> NoContradictionFound；断言非 Rejected。
+test "an exact solution is never rejected" {
+  let matrix : Array[Array[Float]] = [[2.0, 0.0], [0.0, 4.0]]
+  let b : Array[Float] = [4.0, 8.0]
+  let exact : Array[Float] = [2.0, 2.0]
+  let inverse_approx : Array[Array[Float]] = [[0.5, 0.0], [0.0, 0.25]]
+  let report = @verification.verify_solution_with_credibility(
+    matrix,
+    b,
+    exact,
+    inverse_approx~,
+    tolerance=1.0e-6,
+  )
+  assert_false(@verification.CredibilityVerdict::is_rejected(report.verdict))
   assert_true(
     @verification.CredibilityVerdict::is_no_contradiction_found(report.verdict),
   )
+  assert_eq(report.used_method.label(), "StrictKappaUpper")
+}
+
+///|
+// 数学依据：含 NaN 的矩阵不表示有限线性系统，任何严格证书都不能建立。
+// 输入校验必须先失败，并且失败方向必须是“不可验证”，不能落到 Rejected。
+// 期望路径：input validation failure -> NotVerifiableFromResidual，method = None。
+test "invalid input is unverifiable rather than rejected" {
+  let matrix : Array[Array[Float]] = [
+    [Float::reinterpret_from_int(0x7FC00000), 0.0],
+    [0.0, 1.0],
+  ]
+  let report = @verification.verify_solution_with_credibility(
+    matrix,
+    [1.0, 1.0],
+    [1.0, 1.0],
+  )
+  assert_true(
+    @verification.CredibilityVerdict::is_not_verifiable(report.verdict),
+  )
+  assert_false(@verification.CredibilityVerdict::is_rejected(report.verdict))
+  assert_eq(report.used_method.label(), "None")
+}
+
+///|
+// 数学依据：A = diag(2, 4)，默认 Jacobi 近似逆为 diag(1/2, 1/4) = A^{-1}。
+// 因而 ||I - A R|| = 0，Neumann 上界可用；精确解残差为零，严格上界不超过阈值。
+// 期望路径：未显式提供 R 时使用 Jacobi 近似逆 -> StrictKappaUpper -> NoContradictionFound。
+test "default jacobi inverse reaches the strict path" {
+  let matrix : Array[Array[Float]] = [[2.0, 0.0], [0.0, 4.0]]
+  let b : Array[Float] = [4.0, 8.0]
+  let exact : Array[Float] = [2.0, 2.0]
+  let report = @verification.verify_solution_with_credibility(
+    matrix,
+    b,
+    exact,
+    tolerance=1.0e-6,
+  )
+  assert_true(
+    @verification.CredibilityVerdict::is_no_contradiction_found(report.verdict),
+  )
+  assert_eq(report.used_method.label(), "StrictKappaUpper")
+  match report.kappa_upper {
+    Some(kappa) => assert_true(kappa >= 1.0)
+    None => abort("the Jacobi fallback must support the strict kappa path")
+  }
+}
+
+///|
+// 数学依据：候选 x_hat = 0.5 不在初始框 [2, 4] 内，因此区间 Newton 的交集为空
+// 不能作为否定候选点的证据。判定必须安全跳过区间路径，改由严格 Neumann 下界处理。
+// 期望路径：box excludes candidate -> StrictKappaUpper -> Rejected。
+test "an excluding box does not force an interval contradiction" {
+  let matrix : Array[Array[Float]] = [[1.0]]
+  let b : Array[Float] = [3.0]
+  let candidate : Array[Float] = [0.5]
+  let inverse_approx : Array[Array[Float]] = [[1.0]]
+  let initial_box = @verification.IntervalVector::new([
+    @verification.Interval::new(2.0, 4.0),
+  ])
+  let report = @verification.verify_solution_with_credibility(
+    matrix,
+    b,
+    candidate,
+    inverse_approx~,
+    initial_box~,
+    tolerance=1.0e-3,
+  )
+  assert_true(@verification.CredibilityVerdict::is_rejected(report.verdict))
+  assert_eq(report.used_method.label(), "StrictKappaUpper")
+}
+
+///|
+// 数学依据：宽框 [-10, 10]^2 经 Krawczyk 收缩后可得到 ProvenBounded，但认证半径
+// 受 Float 向外舍入影响而大于 1e-12。状态机不得把过宽认证框当作达标结果，必须回退到
+// Neumann 严格界；对精确解，严格下界为零而严格上界仍大于 1e-12，故无法判定。
+// 期望路径：ProvenBounded(radius > threshold) -> StrictKappaUpper -> NotVerifiableFromResidual。
+test "a loose certified box falls back to the strict kappa path" {
+  let matrix : Array[Array[@verification.Interval]] = [
+    [
+      @verification.Interval::new(2.0, 2.0),
+      @verification.Interval::new(0.0, 0.0),
+    ],
+    [
+      @verification.Interval::new(0.0, 0.0),
+      @verification.Interval::new(4.0, 4.0),
+    ],
+  ]
+  let b = @verification.IntervalVector::new([
+    @verification.Interval::new(4.0, 4.0),
+    @verification.Interval::new(8.0, 8.0),
+  ])
+  let inverse_approx : Array[Array[Float]] = [[0.5, 0.0], [0.0, 0.25]]
+  let initial_box = @verification.IntervalVector::new([
+    @verification.Interval::new(-10.0, 10.0),
+    @verification.Interval::new(-10.0, 10.0),
+  ])
+  match
+    @verification.interval_newton(
+      matrix, b, inverse_approx, initial_box, 50, 1.0e-12,
+    ) {
+    ProvenBounded(final_box) =>
+      match final_box.norm_inf() {
+        Ok(radius) => assert_true(radius > 1.0e-12)
+        Err(_) => abort("the proven box must have a finite radius")
+      }
+    ProvenContradiction => abort("the exact solution lies inside the box")
+    NotVerifiable =>
+      abort("Krawczyk contraction should still prove boundedness")
+  }
+
+  let real_matrix : Array[Array[Float]] = [[2.0, 0.0], [0.0, 4.0]]
+  let real_b : Array[Float] = [4.0, 8.0]
+  let exact : Array[Float] = [2.0, 2.0]
+  let report = @verification.verify_solution_with_credibility(
+    real_matrix,
+    real_b,
+    exact,
+    inverse_approx~,
+    initial_box~,
+    tolerance=1.0e-12,
+  )
+  assert_true(
+    @verification.CredibilityVerdict::is_not_verifiable(report.verdict),
+  )
+  assert_eq(report.used_method.label(), "StrictKappaUpper")
+  match report.interval_radius {
+    Some(radius) => assert_true(radius > 1.0e-12)
+    None => abort("the fallback report must retain the certified radius")
+  }
 }
