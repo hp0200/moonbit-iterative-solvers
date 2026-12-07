@@ -4,13 +4,14 @@
 /// `NoContradictionFound` means interval Newton certified a bounded box, or a
 /// strict Neumann-series error upper bound is below the configured threshold.
 /// It remains a falsification-layer result, not a correctness guarantee.
-/// `Rejected` is produced only by a Krawczyk contradiction or by a strict
-/// relative-error lower bound above the threshold. `NotVerifiableFromResidual`
-/// means neither strict path decides.
+/// `Rejected` is produced by a candidate-specific error lower bound above the
+/// threshold, by a Krawczyk contradiction, or by a strict relative-error lower
+/// bound above the threshold. `NotVerifiableFromResidual` means no strict path
+/// decides.
 pub(all) enum CredibilityVerdict {
-  /// 本结论**不构成正确性保证**。它仅表示：在残差容差、条件数阈值、误差上界
-  /// 三重检验下，未发现足以否定该解的证据。肯定性结论由区间 Newton 或
-  /// Neumann 级数严格上界支撑；幂迭代下界不参与判定。
+  /// 本结论**不构成正确性保证**。它仅表示：在候选误差下界、残差容差、
+  /// 条件数阈值与误差上界检验下，未发现足以否定该解的证据。肯定性结论由
+  /// 区间 Newton 或 Neumann 级数严格上界支撑；幂迭代下界不参与判定。
   /// 本库定位是证伪层 / 矛盾检测层，只报真阳性，不声称避免假阳性。
   NoContradictionFound
   Rejected
@@ -22,6 +23,7 @@ pub(all) enum CredibilityVerdict {
 pub(all) enum VerificationMethod {
   IntervalNewton
   StrictKappaUpper
+  /// Also identifies the box-independent candidate error lower-bound veto.
   None
 }
 
@@ -133,6 +135,22 @@ fn sanitize_condition_threshold(value : Float) -> Float {
 }
 
 ///|
+fn unestimated_condition() -> ConditionEstimate {
+  ConditionEstimate::new(
+    positive_infinity(),
+    false,
+    false,
+    0.0,
+    0.0,
+    0,
+    false,
+    0.0,
+    0.0,
+    0.0,
+  )
+}
+
+///|
 fn jacobi_inverse_approx(matrix : Array[Array[Float]]) -> Array[Array[Float]] {
   let n = matrix.length()
   let result : Array[Array[Float]] = Array::make(n, [])
@@ -167,6 +185,115 @@ fn interval_box_contains_point(
     }
   }
   true
+}
+
+///|
+/// Strict upper bound for `||A||_inf`, the maximum row absolute sum.
+///
+/// Every non-zero accumulation is rounded upward with `next_up`. The caller
+/// validates the matrix first; non-finite sums fail closed as positive infinity.
+fn norm_upper_inf(matrix : Array[Array[Float]]) -> Float {
+  let mut norm : Float = 0.0
+  for row in matrix {
+    let mut row_sum : Float = 0.0
+    for value in row {
+      let magnitude = Float::abs(value)
+      if magnitude != 0.0 {
+        row_sum = next_up(row_sum + magnitude)
+        if !is_finite(row_sum) {
+          return positive_infinity()
+        }
+      }
+    }
+    if row_sum > norm {
+      norm = row_sum
+    }
+  }
+  norm
+}
+
+///|
+/// Floating infinity-norm residual rounded one ulp downward.
+///
+/// This stage uses the current floating-point recomputation of `b - A x`.
+/// Making the residual itself a rigorous interval enclosure is deferred to the
+/// next-stage interval residual certificate; the value here is still a useful
+/// approximate lower-bound ingredient, not a final interval proof.
+fn residual_inf_norm_lower(
+  matrix : Array[Array[Float]],
+  b : Array[Float],
+  x : Array[Float],
+) -> Float {
+  let n = matrix.length()
+  let mut residual_norm : Float = 0.0
+  for i = 0; i < n; i = i + 1 {
+    let row = matrix[i]
+    let mut product : Float = 0.0
+    for j = 0; j < n; j = j + 1 {
+      product = product + row[j] * x[j]
+    }
+    let residual = b[i] - product
+    if !is_finite(residual) {
+      return 0.0
+    }
+    let magnitude = Float::abs(residual)
+    if magnitude > residual_norm {
+      residual_norm = magnitude
+    }
+  }
+  if residual_norm == 0.0 {
+    0.0
+  } else {
+    next_down(residual_norm)
+  }
+}
+
+///|
+/// Candidate-specific error lower bound without a condition number.
+///
+/// For a consistent, invertible system and any exact solution `x`,
+///
+/// ```text
+/// b - A x_hat = A (x - x_hat)
+/// ||b - A x_hat||_inf <= ||A||_inf * ||x - x_hat||_inf
+/// ```
+///
+/// and therefore
+///
+/// ```text
+/// ||e(x_hat)||_inf >= ||b - A x_hat||_inf / ||A||_inf.
+/// ```
+///
+/// The residual is rounded downward and the row-sum matrix norm upward. This
+/// path depends only on the candidate, never on an initial interval box or a
+/// condition number. If the quotient is not a usable finite positive value,
+/// zero is returned so the caller does not reject on an unavailable bound.
+fn lower_bound_candidate(
+  matrix : Array[Array[Float]],
+  b : Array[Float],
+  x : Array[Float],
+) -> Float {
+  let r_lower = residual_inf_norm_lower(matrix, b, x)
+  let norm_upper = norm_upper_inf(matrix)
+  if !is_finite(r_lower) ||
+    !is_finite(norm_upper) ||
+    r_lower <= 0.0 ||
+    norm_upper <= 0.0 {
+    return 0.0
+  }
+  let quotient = r_lower / norm_upper
+  if quotient.is_nan() {
+    return 0.0
+  }
+  if quotient.is_inf() {
+    return positive_infinity()
+  }
+  let d_lower = next_down(quotient)
+  if d_lower < 0.0 {
+    0.0
+  } else {
+    d_lower
+  }
 }
 
 ///|
@@ -246,6 +373,9 @@ fn strict_kappa_report(
 /// Verify a candidate solution with strict interval and Neumann paths.
 ///
 /// The state machine is:
+/// 0. After input validation, compute the box- and kappa-independent candidate
+///    error lower bound `d_lower`. If `d_lower > threshold`, return `Rejected`
+///    immediately. No initial-box or interval path can bypass this gate.
 /// 1. If an `initial_box` is supplied and contains `x`, try Krawczyk interval
 ///    Newton. `ProvenBounded` with radius at most `threshold` yields
 ///    `NoContradictionFound`; `ProvenContradiction` yields `Rejected`; any
@@ -285,9 +415,9 @@ pub fn verify_solution_with_credibility(
     Some(value) => if value > 0 { value } else { 20 }
     Option::None => 20
   }
-  let estimate = estimate_condition_number(matrix)
   match verify_solution_with_diagnostic(matrix, b, x) {
     Err(diagnostic) => {
+      let estimate = estimate_condition_number(matrix)
       let code = @diagnostics.SolverDiagnostic::error_code(diagnostic)
       let message = @diagnostics.SolverDiagnostic::message(diagnostic)
       CredibilityReport::new(
@@ -303,6 +433,27 @@ pub fn verify_solution_with_credibility(
       )
     }
     Ok(report) => {
+      // main@04c65e6 移除的是数学错误的 kappa_lower 否决：kappa_lower 不是
+      // 单侧误差界。本门不同，它使用数学正确的
+      // ||x - x_hat||_inf >= ||b - A x_hat||_inf / ||A||_inf，
+      // 与 kappa 和初始盒均无关。它必须在任何区间或 Neumann 分支之前无条件执行。
+      let d_lower = lower_bound_candidate(matrix, b, x)
+      if d_lower > threshold {
+        let r_lower = residual_inf_norm_lower(matrix, b, x)
+        let norm_upper = norm_upper_inf(matrix)
+        return CredibilityReport::new(
+          Rejected,
+          report.residual_norm,
+          report.relative_error,
+          unestimated_condition(),
+          Option::None,
+          "免 κ 误差下界门：d_lower = \{d_lower.to_string()}，r_lower = \{r_lower.to_string()}，||A||∞ upper = \{norm_upper.to_string()}；d_lower 超过阈值 \{threshold.to_string()}，候选被 Rejected。",
+          VerificationMethod::None,
+          Option::None,
+          Option::None,
+        )
+      }
+      let estimate = estimate_condition_number(matrix)
       let approximate_inverse = match inverse_approx {
         Some(value) => value
         Option::None => jacobi_inverse_approx(matrix)
