@@ -78,20 +78,30 @@ test "interval newton converges from a wide box" {
 }
 
 ///|
-// 数学依据：A = [1]，b = [3]，精确解为 x* = 3。候选 x_hat = 0.5 位于框 [0, 1]。
-// 此时 K([0, 1]) = [3, 3]，与 [0, 1] 的交集为空，故该框内无解；候选点也在框内，
-// 因此候选解被区间矛盾证明否定。
+// 数学依据：A = diag(1e-6, 1)，b = (1e-12, 1)，精确解为 x* = (1e-6, 1)。
+// 候选 x_hat = (0, 1) 位于框 [-1, 0] x [0.5, 1.5] 内，但精确解第一维在框外。
+// 前置残差下界约为 1e-12，不会抢在区间路径之前拒绝；Krawczyk 像的第一维约为 1，
+// 与候选框交集为空，因此仍由区间矛盾否定候选框。
 // 期望路径：Interval Newton -> ProvenContradiction / Rejected。
 test "interval newton contradiction rejects a large-residual candidate" {
   let matrix : Array[Array[@verification.Interval]] = [
-    [@verification.Interval::new(1.0, 1.0)],
+    [
+      @verification.Interval::new(1.0e-6, 1.0e-6),
+      @verification.Interval::new(0.0, 0.0),
+    ],
+    [
+      @verification.Interval::new(0.0, 0.0),
+      @verification.Interval::new(1.0, 1.0),
+    ],
   ]
   let b = @verification.IntervalVector::new([
-    @verification.Interval::new(3.0, 3.0),
+    @verification.Interval::new(1.0e-12, 1.0e-12),
+    @verification.Interval::new(1.0, 1.0),
   ])
-  let inverse_approx : Array[Array[Float]] = [[1.0]]
+  let inverse_approx : Array[Array[Float]] = [[1.0e6, 0.0], [0.0, 1.0]]
   let initial_box = @verification.IntervalVector::new([
-    @verification.Interval::new(0.0, 1.0),
+    @verification.Interval::new(-1.0, 0.0),
+    @verification.Interval::new(0.5, 1.5),
   ])
   match
     @verification.interval_newton(
@@ -104,9 +114,9 @@ test "interval newton contradiction rejects a large-residual candidate" {
       abort("the disjoint intersection must prove a contradiction")
   }
 
-  let real_matrix : Array[Array[Float]] = [[1.0]]
-  let real_b : Array[Float] = [3.0]
-  let candidate : Array[Float] = [0.5]
+  let real_matrix : Array[Array[Float]] = [[1.0e-6, 0.0], [0.0, 1.0]]
+  let real_b : Array[Float] = [1.0e-12, 1.0]
+  let candidate : Array[Float] = [0.0, 1.0]
   let report = @verification.verify_solution_with_credibility(
     real_matrix,
     real_b,
@@ -122,13 +132,14 @@ test "interval newton contradiction rejects a large-residual candidate" {
 ///|
 // 数学依据：A = diag(1, 1e-4)、R = diag(1, 1e4)，所以 A R = I、||I - A R|| = 0 < 1。
 // Neumann 上界给出 kappa_upper = ||A||_inf ||R||_inf = 1e4，矩阵病态但收缩条件成立。
-// 候选 x_hat = (1.1, 1) 的残差为 0.1；严格误差下界约为
-// ||r|| / (kappa_upper ||b||) ≈ 1e-5，高于阈值 1e-6，因此只能拒绝。
+// 候选 x_hat = (0.1, 1e-4) 的残差约为 0.1；免 kappa 前置门得到 d_lower ≈ 0.1，
+// 不超过阈值 0.2，因此继续进入第二道 kappa 下界。严格相对误差下界约为
+// ||r|| / (kappa_upper ||b||) ≈ 10，高于阈值 0.2，因此由第二道拒绝。
 // 期望路径：StrictKappaUpper -> Rejected。
 test "strict kappa upper path rejects when the lower bound exceeds threshold" {
   let matrix : Array[Array[Float]] = [[1.0, 0.0], [0.0, 1.0e-4]]
-  let b : Array[Float] = [1.0, 1.0e-4]
-  let candidate : Array[Float] = [1.1, 1.0]
+  let b : Array[Float] = [1.0e-6, 1.0e-10]
+  let candidate : Array[Float] = [0.1, 1.0e-4]
   let inverse_approx : Array[Array[Float]] = [[1.0, 0.0], [0.0, 1.0e4]]
   match @verification.compute_kappa_upper(matrix, inverse_approx) {
     Some(kappa) => assert_true(kappa > 1.0e3)
@@ -139,7 +150,7 @@ test "strict kappa upper path rejects when the lower bound exceeds threshold" {
     b,
     candidate,
     inverse_approx~,
-    tolerance=1.0e-6,
+    tolerance=0.2,
   )
   assert_true(@verification.CredibilityVerdict::is_rejected(report.verdict))
   assert_eq(report.used_method.label(), "StrictKappaUpper")
@@ -317,12 +328,13 @@ test "default jacobi inverse reaches the strict path" {
 }
 
 ///|
-// 数学依据：候选 x_hat = 0.5 不在初始框 [2, 4] 内，因此区间 Newton 的交集为空
-// 不能作为否定候选点的证据。判定必须安全跳过区间路径，改由严格 Neumann 下界处理。
+// 数学依据：b = 1e-6，候选 x_hat = 0.5 不在初始框 [2, 4] 内，因此区间 Newton 的交集为空
+// 不能作为否定候选点的证据。免 kappa 前置门的 d_lower ≈ 0.5，不超过阈值 0.6；
+// 判定随后安全跳过区间路径，改由严格 Neumann 下界处理。
 // 期望路径：box excludes candidate -> StrictKappaUpper -> Rejected。
 test "an excluding box does not force an interval contradiction" {
   let matrix : Array[Array[Float]] = [[1.0]]
-  let b : Array[Float] = [3.0]
+  let b : Array[Float] = [1.0e-6]
   let candidate : Array[Float] = [0.5]
   let inverse_approx : Array[Array[Float]] = [[1.0]]
   let initial_box = @verification.IntervalVector::new([
@@ -334,7 +346,7 @@ test "an excluding box does not force an interval contradiction" {
     candidate,
     inverse_approx~,
     initial_box~,
-    tolerance=1.0e-3,
+    tolerance=0.6,
   )
   assert_true(@verification.CredibilityVerdict::is_rejected(report.verdict))
   assert_eq(report.used_method.label(), "StrictKappaUpper")
