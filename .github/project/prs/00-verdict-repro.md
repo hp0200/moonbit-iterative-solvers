@@ -80,9 +80,18 @@ $ moon fmt --check
 Finished. moon: ran 19 tasks, now up to date
 ```
 
-Remote CI cannot be triggered until the archived Issue/PR is created manually
-and the branch is pushed. The corresponding status is therefore pending, not
-claimed as remote-green.
+Remote CI runs on the pushed branch. The first pushed commit
+`e83e25fe68c6bbe135efacaa0adc154515841095` passed all four required checks:
+
+```text
+check (native):     success
+check (js):         success
+check (wasm-gc):    success
+format check:       success
+```
+
+The archived PR still must be created manually because `gh` is not
+authenticated; this archive-only follow-up repeats the same CI gate.
 
 ## Completion checklist
 
@@ -93,7 +102,6 @@ claimed as remote-green.
 - [x] The contract document is included.
 - [x] The local CI-equivalent gate is green with tests a and b temporarily
   disabled.
-- [ ] Remote CI is green after the Issue/PR are created manually and the branch
-  is pushed.
+- [x] Remote CI is green on the pushed branch.
 
 Closes #<待人工创建的 Issue 编号>
