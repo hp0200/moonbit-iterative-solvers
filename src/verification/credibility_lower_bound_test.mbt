@@ -140,6 +140,9 @@ test "candidate lower bound does not reject near-solution corpus" {
     }
     checked = checked + 1
   }
+  println(
+    "near-solution corpus: checked=\{checked.to_string()} rejected=\{rejected_count.to_string()} bound_violations=\{bound_violations.to_string()}",
+  )
   assert_true(corpus_size >= 200)
   assert_eq(checked, corpus_size)
   assert_eq(bound_violations, 0)
@@ -174,6 +177,9 @@ test "candidate lower bound rejects large-error corpus" {
     }
     checked = checked + 1
   }
+  println(
+    "large-error corpus: checked=\{checked.to_string()} rejected=\{rejected_count.to_string()} bound_violations=\{bound_violations.to_string()}",
+  )
   assert_true(corpus_size >= 200)
   assert_eq(checked, corpus_size)
   assert_eq(bound_violations, 0)
@@ -200,6 +206,9 @@ test "candidate lower bound rejects with Neumann unavailable" {
     candidate,
     inverse_approx=zero_inverse,
     tolerance=1.0e-5,
+  )
+  println(
+    "neumann-unavailable case: rejected=\{report.verdict.is_rejected().to_string()}",
   )
   assert_true(report.verdict.is_rejected())
   assert_eq(report.used_method.label(), "None")
