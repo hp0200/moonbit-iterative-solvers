@@ -135,6 +135,72 @@ pub fn CredibilityReport::new(
 }
 
 ///|
+fn report_with_reason(
+  report : CredibilityReport,
+  reason : String,
+) -> CredibilityReport {
+  match (report.candidate_distance_upper, report.candidate_error_upper) {
+    (Some(distance), Some(combined)) =>
+      CredibilityReport::new(
+        report.verdict,
+        report.residual_norm,
+        report.relative_residual,
+        report.condition_estimate,
+        report.error_upper_bound,
+        reason,
+        report.used_method,
+        report.kappa_upper,
+        report.interval_radius,
+        candidate_distance_upper=distance,
+        candidate_error_upper=combined,
+      )
+    _ =>
+      CredibilityReport::new(
+        report.verdict,
+        report.residual_norm,
+        report.relative_residual,
+        report.condition_estimate,
+        report.error_upper_bound,
+        reason,
+        report.used_method,
+        report.kappa_upper,
+        report.interval_radius,
+      )
+  }
+}
+
+///|
+/// Terminal reports without a replayable certificate must say so explicitly.
+/// This keeps the contract's promise no larger than observable behavior.
+fn finalize_terminal_report(report : CredibilityReport) -> CredibilityReport {
+  match report.certificate {
+    Some(_) => report
+    None =>
+      if report.verdict.is_no_contradiction_found() {
+        if report.reason.contains("该接受结论暂不可第三方重放") {
+          report
+        } else {
+          report_with_reason(
+            report,
+            "\{report.reason} 该接受结论暂不可第三方重放。",
+          )
+        }
+      } else if report.verdict.is_rejected() {
+        if report.reason.contains("该拒绝结论暂不可第三方重放") {
+          report
+        } else {
+          report_with_reason(
+            report,
+            "\{report.reason} 该拒绝结论暂不可第三方重放。",
+          )
+        }
+      } else {
+        report
+      }
+  }
+}
+
+///|
 fn sanitize_residual_tolerance(value : Float) -> Float {
   if is_finite(value) && value >= 0.0 {
     value
@@ -474,7 +540,7 @@ fn strict_kappa_report(
   interval_radius : Float?,
   threshold : Float,
 ) -> CredibilityReport {
-  match compute_kappa_upper(matrix, inverse_approx) {
+  let report = match compute_kappa_upper(matrix, inverse_approx) {
     Option::None =>
       CredibilityReport::new(
         NotVerifiableFromResidual,
@@ -533,6 +599,7 @@ fn strict_kappa_report(
       }
     }
   }
+  finalize_terminal_report(report)
 }
 
 ///|
@@ -843,7 +910,7 @@ fn attach_certificate(
   certificate : CredibilityCertificate?,
 ) -> CredibilityReport {
   match certificate {
-    Option::None => report
+    Option::None => finalize_terminal_report(report)
     Option::Some(value) =>
       match (report.candidate_distance_upper, report.candidate_error_upper) {
         (Some(distance), Some(combined)) =>
@@ -1087,16 +1154,18 @@ pub fn verify_solution_with_credibility(
               }
             }
             ProvenContradiction =>
-              CredibilityReport::new(
-                Rejected,
-                report.residual_norm,
-                report.relative_error,
-                estimate,
-                Option::None,
-                "区间 Newton 在给定初始框内发现 X ∩ K(X) = ∅，证明该框内无解。",
-                VerificationMethod::IntervalNewton,
-                Option::None,
-                Option::None,
+              finalize_terminal_report(
+                CredibilityReport::new(
+                  Rejected,
+                  report.residual_norm,
+                  report.relative_error,
+                  estimate,
+                  Option::None,
+                  "区间 Newton 在给定初始框内发现 X ∩ K(X) = ∅，证明该框内无解。",
+                  VerificationMethod::IntervalNewton,
+                  Option::None,
+                  Option::None,
+                ),
               )
             NotVerifiable =>
               strict_kappa_report(
