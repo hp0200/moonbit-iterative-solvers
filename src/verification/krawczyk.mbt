@@ -20,7 +20,7 @@ pub let krawczyk_backend_naive : KrawczykBackend = KrawczykBackend::Naive
 pub let krawczyk_backend_affine : KrawczykBackend = KrawczykBackend::Affine
 
 ///|
-pub let default_krawczyk_backend : KrawczykBackend = KrawczykBackend::Naive
+pub let default_krawczyk_backend : KrawczykBackend = KrawczykBackend::Affine
 
 ///|
 fn point_interval(value : Float) -> Interval {
