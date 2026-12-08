@@ -22,6 +22,7 @@ pub(all) enum CredibilityVerdict {
 /// Verification path that produced, or failed to produce, a verdict.
 pub(all) enum VerificationMethod {
   IntervalNewton
+  CandidateEnclosure
   StrictKappaUpper
   /// Also identifies the box-independent candidate error lower-bound veto.
   None
@@ -31,6 +32,7 @@ pub(all) enum VerificationMethod {
 pub fn VerificationMethod::label(self : VerificationMethod) -> String {
   match self {
     IntervalNewton => "IntervalNewton"
+    CandidateEnclosure => "CandidateEnclosure"
     StrictKappaUpper => "StrictKappaUpper"
     None => "None"
   }
@@ -79,6 +81,11 @@ pub fn CredibilityVerdict::is_not_verifiable(self : CredibilityVerdict) -> Bool 
 /// `used_method` records the strict path. `kappa_upper` is the strict
 /// Neumann-series bound when available, and `interval_radius` is the certified
 /// Krawczyk box radius when interval Newton produced a bounded result.
+/// `candidate_distance_upper` and `candidate_error_upper` are present when a
+/// bounded Krawczyk box supports acceptance through the candidate-aware
+/// enclosure predicate. The latter is the outward-rounded maximum distance
+/// from the candidate to either endpoint of the certified box in each
+/// component.
 pub struct CredibilityReport {
   verdict : CredibilityVerdict
   residual_norm : Float
@@ -89,6 +96,8 @@ pub struct CredibilityReport {
   used_method : VerificationMethod
   kappa_upper : Float?
   interval_radius : Float?
+  candidate_distance_upper : Float?
+  candidate_error_upper : Float?
 }
 
 ///|
@@ -102,6 +111,8 @@ pub fn CredibilityReport::new(
   used_method : VerificationMethod,
   kappa_upper : Float?,
   interval_radius : Float?,
+  candidate_distance_upper? : Float,
+  candidate_error_upper? : Float,
 ) -> CredibilityReport {
   {
     verdict,
@@ -113,6 +124,8 @@ pub fn CredibilityReport::new(
     used_method,
     kappa_upper,
     interval_radius,
+    candidate_distance_upper,
+    candidate_error_upper,
   }
 }
 
@@ -185,6 +198,99 @@ fn interval_box_contains_point(
     }
   }
   true
+}
+
+///|
+/// Componentwise infinity-norm upper bound for the distance from `x_hat` to a
+/// closed interval box.
+///
+/// For each component this computes
+///
+/// ```text
+/// max(0, x_hat_j - upper_j, lower_j - x_hat_j)
+/// ```
+///
+/// with upward rounding on the subtractions, positive component gaps, and the
+/// final maximum. If `x_hat` is strictly inside the box, the distance is zero;
+/// on a boundary, outward rounding may report one ulp of positive distance.
+fn distance_to_box_upper(x_hat : Array[Float], box : IntervalVector) -> Float {
+  if x_hat.length() != box.length() {
+    return positive_infinity()
+  }
+  let mut distance : Float = 0.0
+  for i = 0; i < x_hat.length(); i = i + 1 {
+    if !x_hat[i].is_nan() &&
+      !x_hat[i].is_inf() &&
+      !box.values[i].lower.is_nan() &&
+      !box.values[i].lower.is_inf() &&
+      !box.values[i].upper.is_nan() &&
+      !box.values[i].upper.is_inf() {
+      let upper_gap = next_up(x_hat[i] - box.values[i].upper)
+      let lower_gap = next_up(box.values[i].lower - x_hat[i])
+      let positive_gap = Float::max(upper_gap, lower_gap)
+      if positive_gap > 0.0 {
+        let component = next_up(positive_gap)
+        if component > distance {
+          distance = component
+        }
+      }
+    } else {
+      return positive_infinity()
+    }
+  }
+  if distance > 0.0 {
+    next_up(distance)
+  } else {
+    0.0
+  }
+}
+
+///|
+/// Candidate-specific error upper bound derived from a certified enclosure.
+///
+/// If every coordinate of the true solution lies in `box`, then for every
+/// component
+///
+/// ```text
+/// |x_hat_j - x*_j| <= max(|x_hat_j - lower_j|, |x_hat_j - upper_j|)
+/// ```
+///
+/// because the absolute value is convex and its maximum on an interval is
+/// attained at an endpoint. Taking the maximum over components and rounding
+/// every subtraction upward gives a sound infinity-norm certificate.
+///
+/// This is intentionally stricter than `d(x_hat, B) + rad(B)` with a
+/// half-width radius. That shorter expression is only sufficient when the
+/// true solution is the box midpoint (or the box is centred at the candidate);
+/// for an asymmetric certified box it can understate the distance to the
+/// farther face.
+fn enclosure_error_upper(x_hat : Array[Float], box : IntervalVector) -> Float {
+  if x_hat.length() != box.length() {
+    return positive_infinity()
+  }
+  let mut error : Float = 0.0
+  for i = 0; i < x_hat.length(); i = i + 1 {
+    if x_hat[i].is_nan() ||
+      x_hat[i].is_inf() ||
+      box.values[i].lower.is_nan() ||
+      box.values[i].lower.is_inf() ||
+      box.values[i].upper.is_nan() ||
+      box.values[i].upper.is_inf() ||
+      box.values[i].lower > box.values[i].upper {
+      return positive_infinity()
+    }
+    let lower_gap = next_up(Float::abs(x_hat[i] - box.values[i].lower))
+    let upper_gap = next_up(Float::abs(x_hat[i] - box.values[i].upper))
+    let component = next_up(Float::max(lower_gap, upper_gap))
+    if component > error {
+      error = component
+    }
+  }
+  if error > 0.0 {
+    next_up(error)
+  } else {
+    0.0
+  }
 }
 
 ///|
@@ -377,9 +483,12 @@ fn strict_kappa_report(
 ///    error lower bound `d_lower`. If `d_lower > threshold`, return `Rejected`
 ///    immediately. No initial-box or interval path can bypass this gate.
 /// 1. If an `initial_box` is supplied and contains `x`, try Krawczyk interval
-///    Newton. `ProvenBounded` with radius at most `threshold` yields
-///    `NoContradictionFound`; `ProvenContradiction` yields `Rejected`; any
-///    other result proceeds to step 2.
+///    Newton. For `ProvenBounded`, acceptance requires a finite radius and a
+///    finite endpoint certificate
+///    `max_j max(|x_hat_j - lower_j|, |x_hat_j - upper_j|) <= threshold`.
+///    This bounds `||x - x_hat||_inf` for every `x` in the certified box.
+///    `ProvenContradiction` yields `Rejected`; every other enclosure result
+///    proceeds to step 2.
 /// 2. With `R = inverse_approx` (or a diagonal Jacobi approximation when R is
 ///    omitted), compute the strict Neumann bound `kappa_upper`. A strict
 ///    relative-error lower bound above `threshold` yields `Rejected`; a strict
@@ -460,6 +569,8 @@ pub fn verify_solution_with_credibility(
       }
       match initial_box {
         Some(box) => {
+          // 候选位于 initial_box 中只是 Newton 迭代可执行的入口前置条件；
+          // 它与接受无关。接受只由候选到认证框端点的误差上界决定。
           if !interval_box_contains_point(box, x) {
             return strict_kappa_report(
               matrix,
@@ -504,17 +615,23 @@ pub fn verify_solution_with_credibility(
               } else {
                 Option::None
               }
-              if is_finite(radius) && radius <= threshold {
+              let distance = distance_to_box_upper(x, certified)
+              let combined_error_upper = enclosure_error_upper(x, certified)
+              if is_finite(radius) &&
+                is_finite(combined_error_upper) &&
+                combined_error_upper <= threshold {
                 CredibilityReport::new(
                   NoContradictionFound,
                   report.residual_norm,
                   report.relative_error,
                   estimate,
                   Option::None,
-                  "区间 Newton 证明解位于半径 \{radius.to_string()} 的区间框内，不超过阈值 \{threshold.to_string()}，未发现矛盾。本结论不构成正确性保证。",
-                  VerificationMethod::IntervalNewton,
+                  "候选感知区间接受：distance_upper = \{distance.to_string()}，radius = \{radius.to_string()}，combined_error_upper = \{combined_error_upper.to_string()}；combined_error_upper 不超过阈值 \{threshold.to_string()}，未发现矛盾。本结论不构成正确性保证。",
+                  VerificationMethod::CandidateEnclosure,
                   Option::None,
                   stored_radius,
+                  candidate_distance_upper=distance,
+                  candidate_error_upper=combined_error_upper,
                 )
               } else {
                 strict_kappa_report(
