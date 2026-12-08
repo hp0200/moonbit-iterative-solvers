@@ -40,7 +40,7 @@ fn cc_names_kappa_rejection(report : @verification.CredibilityReport) -> Bool {
 ///|
 fn cc_names_newton_rejection(report : @verification.CredibilityReport) -> Bool {
   report.reason.contains(
-    "该拒绝由 Newton 矛盾判定，重放证明暂未纳入证书体系",
+    "该拒绝由 Newton 矛盾判定，但固定 naive 重放未能复现",
   )
 }
 
@@ -454,6 +454,7 @@ test "certificate coverage audit" {
   assert_eq(reject_missing, reject_noted)
   assert_eq(reject_kappa_missing, 30)
   assert_eq(reject_kappa_named, reject_kappa_missing)
-  assert_eq(reject_newton_missing, 30)
-  assert_eq(reject_newton_named, reject_newton_missing)
+  assert_eq(reject_newton_cert, 30)
+  assert_eq(reject_newton_missing, 0)
+  assert_eq(reject_newton_named, 0)
 }
