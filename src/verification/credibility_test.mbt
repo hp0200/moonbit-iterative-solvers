@@ -18,7 +18,7 @@ fn interval_vector_contains_point(
 // 数学依据：A = diag(2, 4) 是良态 SPD 矩阵，R 取其精确逆 diag(1/2, 1/4)。
 // 因而 I - A R = 0，Krawczyk 像在一步内退化为精确解 x* = (2, 2)。
 // 从宽框 [-10, 10]^2 出发，K(X) 严格位于 X 内部，满足 Krawczyk 唯一性前提。
-// 期望路径：Interval Newton -> ProvenBounded；集成判定 -> NoContradictionFound。
+// 期望路径：Interval Newton -> ProvenBounded；候选感知接受 -> CandidateEnclosure。
 test "interval newton converges from a wide box" {
   let matrix : Array[Array[@verification.Interval]] = [
     [
@@ -70,10 +70,18 @@ test "interval newton converges from a wide box" {
   assert_true(
     @verification.CredibilityVerdict::is_no_contradiction_found(report.verdict),
   )
-  assert_eq(report.used_method.label(), "IntervalNewton")
+  assert_eq(report.used_method.label(), "CandidateEnclosure")
   match report.interval_radius {
     Some(radius) => assert_true(radius <= 1.0e-4)
     None => abort("the interval path must record the certified radius")
+  }
+  match report.candidate_distance_upper {
+    Some(distance) => assert_true(distance <= 1.0e-4)
+    None => abort("candidate-aware acceptance must record the distance")
+  }
+  match report.candidate_error_upper {
+    Some(bound) => assert_true(bound <= 1.0e-4)
+    None => abort("candidate-aware acceptance must record the combined bound")
   }
 }
 
