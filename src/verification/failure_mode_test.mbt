@@ -82,6 +82,15 @@ priv struct FmCase {
 }
 
 ///|
+priv struct FmMiddleAcceptance {
+  mode : String
+  seed : Int32
+  true_error : Float
+  certified_upper : Float
+  threshold : Float
+}
+
+///|
 priv struct FmSummary {
   band1_total : Int32
   band1_rejected : Int32
@@ -94,6 +103,12 @@ priv struct FmSummary {
   band2_accept_missing : Int32
   band2_backend_forgery_pass : Int32
   band2_inflation_forgery_pass : Int32
+  band3_total : Int32
+  band3_rejected : Int32
+  band3_accepted : Int32
+  band3_notver : Int32
+  band3_ledger : Array[FmMiddleAcceptance]
+  band3_ledger_violations : Int32
   band1_misses : Array[String]
   band2_false_kills : Array[String]
 }
@@ -494,6 +509,8 @@ fn fm_run_corpus(gate : FmGate, label : String) -> FmSummary {
   let mut band2_inflation_count : Int32 = 0
   let mut band3_inflation_sum : Int32 = 0
   let mut band3_inflation_count : Int32 = 0
+  let mut band3_ledger_violations : Int32 = 0
+  let band3_ledger : Array[FmMiddleAcceptance] = []
   let band2_ratios : Array[Float] = []
   let band3_ratios : Array[Float] = []
   let band1_misses : Array[String] = []
@@ -581,6 +598,23 @@ fn fm_run_corpus(gate : FmGate, label : String) -> FmSummary {
               )
               if roundtrip {
                 accept_cert_ok = accept_cert_ok + 1
+                match band {
+                  Middle => {
+                    let certified_upper = value.endpoint_error_upper
+                    if !(true_error <= certified_upper &&
+                      certified_upper <= fm_tolerance) {
+                      band3_ledger_violations = band3_ledger_violations + 1
+                    }
+                    band3_ledger.push({
+                      mode: mode.label(),
+                      seed,
+                      true_error,
+                      certified_upper,
+                      threshold: fm_tolerance,
+                    })
+                  }
+                  _ => ()
+                }
                 if band.is_near() {
                   let backend_forged = fm_forge_backend_label(value)
                   if @verification.verify_certificate(
@@ -702,6 +736,12 @@ fn fm_run_corpus(gate : FmGate, label : String) -> FmSummary {
     band2_accept_missing,
     band2_backend_forgery_pass,
     band2_inflation_forgery_pass,
+    band3_total,
+    band3_rejected,
+    band3_accepted,
+    band3_notver,
+    band3_ledger,
+    band3_ledger_violations,
     band1_misses,
     band2_false_kills,
   }
@@ -733,6 +773,26 @@ test "failure mode verdict gate corpus" {
   for item in summary.band2_false_kills {
     println("band2-false-kill|\{item}")
   }
+  let mut middle_transpose = 0
+  let mut middle_quantization = 0
+  println(
+    "middle-accept-ledger-count=\{summary.band3_ledger.length().to_string()}",
+  )
+  for item in summary.band3_ledger {
+    println(
+      "middle-accept|mode=\{item.mode}|seed=\{item.seed.to_string()}|true_error=\{item.true_error.to_string()}|certified_upper=\{item.certified_upper.to_string()}|threshold=\{item.threshold.to_string()}",
+    )
+    assert_true(item.true_error <= item.certified_upper)
+    assert_true(item.certified_upper <= item.threshold)
+    if item.mode == "transpose-confusion" {
+      middle_transpose = middle_transpose + 1
+    } else if item.mode == "quantized-pipeline" {
+      middle_quantization = middle_quantization + 1
+    }
+  }
+  println(
+    "middle-accept-ledger|total=\{summary.band3_ledger.length().to_string()}|transpose=\{middle_transpose.to_string()}|quantization=\{middle_quantization.to_string()}|violations=\{summary.band3_ledger_violations.to_string()}",
+  )
   assert_eq(summary.band1_total, 70)
   assert_eq(summary.band1_rejected, summary.band1_total)
   assert_eq(summary.band1_ref_verified, summary.band1_total)
@@ -743,4 +803,12 @@ test "failure mode verdict gate corpus" {
   assert_eq(summary.band2_accept_missing, 0)
   assert_eq(summary.band2_backend_forgery_pass, 0)
   assert_eq(summary.band2_inflation_forgery_pass, 0)
+  assert_eq(summary.band3_total, 70)
+  assert_eq(summary.band3_rejected, 66)
+  assert_eq(summary.band3_accepted, 4)
+  assert_eq(summary.band3_notver, 0)
+  assert_eq(summary.band3_ledger.length(), 4)
+  assert_eq(summary.band3_ledger_violations, 0)
+  assert_eq(middle_transpose, 2)
+  assert_eq(middle_quantization, 2)
 }
