@@ -1,0 +1,15 @@
+lemma bad_add_box(
+  ca : Int32,
+  ra : Int32,
+  cb : Int32,
+  rb : Int32,
+  x : Int32,
+  y : Int32,
+) where {
+  proof_require: ca - ra <= x,
+  proof_require: x <= ca + ra,
+  proof_require: cb - rb <= y,
+  proof_require: y <= cb + rb,
+  proof_ensure: (ca + cb) + (ra + rb) <= x + y,
+} {
+}
