@@ -7,8 +7,10 @@
 - 本机 `moon 0.1.20261102 (ea07287 2026-11-02)` 提供 `moon prove`，可以把
   proof-enabled 包降级到 WhyML 并调用 SMT solver。
 - 本机没有 `why3`、`z3`、`cvc5`、`alt-ergo` 的 PATH 命令。补齐官方 Z3 5.5.0
-  可执行文件后，官方最小示例与整数骨架均被真实证明；`moon prove` 的即时阻塞点是
-  SMT solver，而不是独立的 `why3` CLI（实测没有 `why3` 命令也能完成证明）。
+  可执行文件后，官方 binary-search 示例（依赖 `moonbit-community/verified@0.0.3`，
+  放在仓库外临时模块）原样证明成功，4 goals 的自包含整数骨架也被真实证明；
+  `moon prove` 的即时阻塞点是 SMT solver，而不是独立的 `why3` CLI（实测没有
+  `why3` 命令也能完成证明）。
 - 当前契约逻辑支持 `Bool`、整数族、`FixedArray`、量词、循环不变量、前置/后置条件与
   lemma；不支持 `Float`/`Double`，也不支持生产代码使用的 `Array[T]` 下标与长度。
 - 因此：
@@ -82,10 +84,35 @@ proof_enabled = true
 - 生产代码使用的 `Array[T]` 也不在证明 prelude 中；`length()` 与下标访问均报
   `unsupported primitive operator`。整数骨架因此改用 `FixedArray[Int32]`。
 
-## 按官方文档结构的最小示例
+## 最小示例
 
-官方仓库的完整 verification 示例依赖 `moonbit-community/verified`；本轮不引入外部包，以下
-是按官方文档结构搭建的自包含最小证明。临时模块 `probe/prove-min` 中：
+### 官方文档示例（原样跑通）
+
+官方 verification 文档的 binary-search 示例位于 `moonbit-docs/next/sources/verification`，
+包名 `moonbit-community/verification-doc`，依赖 `moonbit-community/verified@0.0.3`，
+`src/moon.pkg` 另 import `moonbit-community/verified/libs/fset`。为遵守本仓库零依赖边界，
+本轮把它完整复制到仓库外的临时模块（不修改本仓库的 `moon.mod`/`moon.pkg`），原样执行：
+
+```text
+$ moon check
+Downloading moonbit-community/verified@0.0.3
+Finished. moon: ran 4 tasks, now up to date
+
+$ moon prove
+moonbit-community/verification-doc
+  Succeeded: 5 goals proved
+
+Summary:
+  1 of 1 packages proved
+  5 goals proved
+```
+
+该示例覆盖量词、循环不变量、`proof_yield`、`#proof_pure` 与 `nobreak`，证明目标全部通过；
+但它依赖外部 verified 包，因此只能作为工具链能力证据，不能直接接入本仓库零依赖 CI。
+
+### 自包含最小示例（仓库零依赖边界内）
+
+以下是不引入外部包、按官方文档结构搭建的自包含最小证明。临时模块 `probe/prove-min` 中：
 
 ```moonbit
 // moon.pkg
