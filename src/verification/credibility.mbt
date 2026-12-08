@@ -568,6 +568,7 @@ pub fn verify_solution_with_credibility(
   interval_max_iter? : Int32,
   tolerance? : Float,
   condition_threshold? : Float,
+  krawczyk_backend? : KrawczykBackend,
 ) -> CredibilityReport {
   let threshold = match tolerance {
     Some(value) => sanitize_residual_tolerance(value)
@@ -580,6 +581,10 @@ pub fn verify_solution_with_credibility(
   let max_iter = match interval_max_iter {
     Some(value) => if value > 0 { value } else { 20 }
     Option::None => 20
+  }
+  let backend = match krawczyk_backend {
+    Some(value) => value
+    Option::None => default_krawczyk_backend
   }
   match verify_solution_with_diagnostic(matrix, b, x) {
     Err(diagnostic) => {
@@ -665,8 +670,13 @@ pub fn verify_solution_with_credibility(
           let b_intervals = point_interval_vector(b)
           match
             interval_newton(
-              matrix_intervals, b_intervals, approximate_inverse, box, max_iter,
+              matrix_intervals,
+              b_intervals,
+              approximate_inverse,
+              box,
+              max_iter,
               threshold,
+              krawczyk_backend=backend,
             ) {
             ProvenBounded(certified) => {
               let radius = match certified.norm_inf() {
