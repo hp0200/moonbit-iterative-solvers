@@ -20,15 +20,21 @@ pub fn CertificateBackend::label(self : CertificateBackend) -> String {
 /// Self-contained acceptance certificate for a bounded Krawczyk enclosure.
 ///
 /// `box` is the strict-inclusion pre-image `X` for which `K(X) subset int(X)`.
-/// It therefore contains the true solution. `endpoint_error_upper` is computed
-/// from the candidate and this box. `inverse_approx` is part of the proof, not a
-/// trusted secret: the verifier replays the Krawczyk inclusion from public data.
+/// It therefore contains the true solution. `certified_box` is the canonical
+/// intersection `X intersect K(X)` used for the candidate endpoint bound; it is
+/// usually tighter than the proof box and is replayed by the verifier. Issuance
+/// canonicalizes both boxes with the fixed naive Krawczyk operator so affine
+/// producers and the minimal verifier share one replayable proof format.
+/// `endpoint_error_upper` is computed from the candidate and `certified_box`.
+/// `inverse_approx` is part of the proof, not a trusted secret: the verifier
+/// replays the Krawczyk inclusion from public data.
 pub struct AcceptanceCertificate {
   matrix : Array[Array[Float]]
   rhs : Array[Float]
   candidate : Array[Float]
   inverse_approx : Array[Array[Float]]
   box : IntervalVector
+  certified_box : IntervalVector
   endpoint_error_upper : Float
   threshold : Float
   backend : CertificateBackend
@@ -92,14 +98,23 @@ fn acceptance_summary(
   threshold : Float,
   endpoint_error_upper : Float,
   box : IntervalVector,
+  certified_box : IntervalVector,
 ) -> String {
-  let mut summary = "accept|backend=\{backend.label()}|threshold=\{threshold.to_string()}|endpoint=\{endpoint_error_upper.to_string()}|box="
+  let mut summary = "accept|backend=\{backend.label()}|threshold=\{threshold.to_string()}|endpoint=\{endpoint_error_upper.to_string()}|proof="
   for i = 0; i < box.length(); i = i + 1 {
     if i > 0 {
       summary = summary + ";"
     }
     summary = summary +
       "[\{box.values[i].lower.to_string()},\{box.values[i].upper.to_string()}]"
+  }
+  summary = summary + "|certified="
+  for i = 0; i < certified_box.length(); i = i + 1 {
+    if i > 0 {
+      summary = summary + ";"
+    }
+    summary = summary +
+      "[\{certified_box.values[i].lower.to_string()},\{certified_box.values[i].upper.to_string()}]"
   }
   summary
 }
@@ -128,13 +143,19 @@ pub fn AcceptanceCertificate::new(
   threshold : Float,
   backend : CertificateBackend,
   summary : String,
+  certified_box? : IntervalVector,
 ) -> AcceptanceCertificate {
+  let canonical_certified_box = match certified_box {
+    Some(value) => value
+    Option::None => box
+  }
   {
     matrix: certificate_copy_matrix(matrix),
     rhs: certificate_copy_vector(rhs),
     candidate: certificate_copy_vector(candidate),
     inverse_approx: certificate_copy_matrix(inverse_approx),
     box: certificate_copy_box(box),
+    certified_box: certificate_copy_box(canonical_certified_box),
     endpoint_error_upper,
     threshold,
     backend,
@@ -151,8 +172,13 @@ pub fn AcceptanceCertificate::issue(
   box : IntervalVector,
   threshold : Float,
   backend : CertificateBackend,
+  certified_box? : IntervalVector,
 ) -> AcceptanceCertificate {
-  let endpoint = enclosure_error_upper(candidate, box)
+  let canonical_certified_box = match certified_box {
+    Some(value) => value
+    Option::None => box
+  }
+  let endpoint = enclosure_error_upper(candidate, canonical_certified_box)
   AcceptanceCertificate::new(
     matrix,
     rhs,
@@ -162,7 +188,10 @@ pub fn AcceptanceCertificate::issue(
     endpoint,
     threshold,
     backend,
-    acceptance_summary(backend, threshold, endpoint, box),
+    acceptance_summary(
+      backend, threshold, endpoint, box, canonical_certified_box,
+    ),
+    certified_box=canonical_certified_box,
   )
 }
 
@@ -286,6 +315,26 @@ fn certificate_box_is_valid(box : IntervalVector) -> Bool {
 }
 
 ///|
+fn certificate_box_bits_equal(
+  left : IntervalVector,
+  right : IntervalVector,
+) -> Bool {
+  if left.length() != right.length() {
+    return false
+  }
+  for i = 0; i < left.length(); i = i + 1 {
+    if !certificate_float_bits_equal(
+        left.values[i].lower,
+        right.values[i].lower,
+      ) ||
+      !certificate_float_bits_equal(left.values[i].upper, right.values[i].upper) {
+      return false
+    }
+  }
+  true
+}
+
+///|
 fn certificate_matrix_shape_is_square(matrix : Array[Array[Float]]) -> Bool {
   if matrix.length() == 0 {
     return false
@@ -319,15 +368,17 @@ fn verify_acceptance_certificate(
     rhs.length() != matrix.length() ||
     candidate.length() != matrix.length() ||
     certificate.box.length() != matrix.length() ||
+    certificate.certified_box.length() != matrix.length() ||
     certificate.inverse_approx.length() != matrix.length() ||
     !certificate_box_is_valid(certificate.box) ||
+    !certificate_box_is_valid(certificate.certified_box) ||
     !is_finite(certificate.threshold) ||
     certificate.threshold < 0.0 ||
     !is_finite(certificate.endpoint_error_upper) ||
     certificate.endpoint_error_upper < 0.0 {
     return false
   }
-  let endpoint = enclosure_error_upper(candidate, certificate.box)
+  let endpoint = enclosure_error_upper(candidate, certificate.certified_box)
   if !certificate_float_bits_equal(endpoint, certificate.endpoint_error_upper) ||
     endpoint > certificate.threshold {
     return false
@@ -337,6 +388,7 @@ fn verify_acceptance_certificate(
     certificate.threshold,
     certificate.endpoint_error_upper,
     certificate.box,
+    certificate.certified_box,
   )
   if certificate.summary != expected_summary {
     return false
@@ -356,7 +408,15 @@ fn verify_acceptance_certificate(
     Ok(value) => value
     Err(_) => return false
   }
-  vector_is_strictly_inside(image, certificate.box)
+  if !vector_is_strictly_inside(image, certificate.box) {
+    return false
+  }
+  let intersection = match intersect_interval_vectors(certificate.box, image) {
+    Ok(Option::Some(value)) => value
+    Ok(Option::None) => return false
+    Err(_) => return false
+  }
+  certificate_box_bits_equal(intersection, certificate.certified_box)
 }
 
 ///|
