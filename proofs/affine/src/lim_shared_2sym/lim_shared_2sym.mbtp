@@ -1,0 +1,50 @@
+fn abs_i32(x : Int32) -> Int32 {
+  if x < 0 {
+    -x
+  } else {
+    x
+  }
+}
+
+lemma mul_shared_2sym(
+  a0 : Int32,
+  a1 : Int32,
+  a2 : Int32,
+  b0 : Int32,
+  b1 : Int32,
+  b2 : Int32,
+  e1 : Int32,
+  e2 : Int32,
+) where {
+  proof_require: -1 <= e1,
+  proof_require: e1 <= 1,
+  proof_require: -1 <= e2,
+  proof_require: e2 <= 1,
+  proof_ensure:
+    a0 * b0 -
+    (
+      abs_i32(a0 * b1 + a1 * b0) +
+      abs_i32(a0 * b2 + a2 * b0) +
+      (
+        abs_i32(a1 * b1) +
+        abs_i32(a1 * b2) +
+        abs_i32(a2 * b1) +
+        abs_i32(a2 * b2)
+      )
+    ) <=
+    (a0 + a1 * e1 + a2 * e2) * (b0 + b1 * e1 + b2 * e2),
+  proof_ensure:
+    (a0 + a1 * e1 + a2 * e2) * (b0 + b1 * e1 + b2 * e2) <=
+    a0 * b0 +
+    (
+      abs_i32(a0 * b1 + a1 * b0) +
+      abs_i32(a0 * b2 + a2 * b0) +
+      (
+        abs_i32(a1 * b1) +
+        abs_i32(a1 * b2) +
+        abs_i32(a2 * b1) +
+        abs_i32(a2 * b2)
+      )
+    ),
+} {
+}
