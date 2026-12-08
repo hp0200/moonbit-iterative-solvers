@@ -467,6 +467,7 @@ moon test --target js
 
 ### Unreleased
 
+- 新增终态判定自包含证书与最小复核器 `verify_certificate`；接受证书以双盒见证做候选端点复核，拒绝证书重放区间残差下界，伪造输入不得通过。
 - 新增 `estimate_condition_number` / `ConditionEstimate`，用幂迭代估计对称正定矩阵条件数。
 - 扩展 `ConditionEstimate`，增加多起点收敛、移位、最终残差与离散度诊断字段。
 - 新增 `verify_solution_with_credibility` / `CredibilityReport`，提供三态矛盾判定结论与严格验证方法字段。
