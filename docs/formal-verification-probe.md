@@ -82,9 +82,10 @@ proof_enabled = true
 - 生产代码使用的 `Array[T]` 也不在证明 prelude 中；`length()` 与下标访问均报
   `unsupported primitive operator`。整数骨架因此改用 `FixedArray[Int32]`。
 
-## 官方最小示例
+## 按官方文档结构的最小示例
 
-临时模块 `probe/prove-min` 中：
+官方仓库的完整 verification 示例依赖 `moonbit-community/verified`；本轮不引入外部包，以下
+是按官方文档结构搭建的自包含最小证明。临时模块 `probe/prove-min` 中：
 
 ```moonbit
 // moon.pkg
