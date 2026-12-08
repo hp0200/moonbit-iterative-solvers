@@ -139,6 +139,37 @@ NotVerifiable(x_hat)   <=> not Certified(x_hat) and not Rejected(x_hat)
 因此，“初始盒包含候选”既不是接受条件，也不是拒绝条件；“盒窄”同样不是接受条件。
 判定对象始终是候选 `x_hat`，不是调用方碰巧选择的初始盒。
 
+### 候选自认证膨胀
+
+调用方省略 `initial_box` 时，若前置否决门与 Neumann 路径仍未作出决定，实现从候选
+自身构造认证盒，不依赖调用方提供的盒：
+
+```text
+delta0_j = eps0 * max(1, |x_hat_j|)       eps0 ~ 1e-10
+X0_j = [next_down(x_hat_j - delta0_j), next_up(x_hat_j + delta0_j)]
+```
+
+第 `n+1` 次迭代计算当前后端的 `K(X_n)`。若
+
+```text
+K(X_n) subset int(X_n)
+```
+
+则返回认证包围 `X_n ∩ K(X_n)`；候选接受仍必须通过端点证书
+`U_enclosure(x_hat) <= epsilon`。否则围绕 `mid(X_n)` 逐分量膨胀
+
+```text
+r_(n+1) = next_up(next_up(r_n * (1 + eps_inf)) + delta0)
+```
+
+并在最大相对半径超过 `Rmax` 或达到 `kmax` 时失败关闭为 `NotVerifiable`。该流程只从
+`x_hat` 出发，因此认证结论不对调用方选择初始盒敏感。自生成盒的用途只是证明真实解包围；
+盒窄本身仍不是接受条件，最终仍以候选端点误差上界决定是否 `Certified`。
+
+前置否决门始终最先执行。自膨胀不增加新的 `Rejected` 路径；局部交集为空或膨胀失败只
+表示不能由该路径认证。失败时报告保留原有 `NotVerifiable` 判定，并附带迭代次数、`kmax`
+与停止原因。
+
 ## 严格路径
 
 - 区间残差下界证书可产生候选特定的 `L(x_hat)`；证书可用且下界超过 `epsilon` 时，
@@ -150,6 +181,9 @@ NotVerifiable(x_hat)   <=> not Certified(x_hat) and not Rejected(x_hat)
 - Krawczyk 区间认证在 `ProvenBounded(B)` 后计算候选特定的端点误差上界
   `U_enclosure(x_hat)`；只有该证书不超过 `epsilon` 时才参与 `Certified`。认证框是否
   包含候选只影响迭代入口，不是接受条件。证书不成立时继续第二道严格路径，不得直接接受。
+- 无调用方初始盒且 Neumann 路径未决时，候选自认证膨胀可从 `x_hat` 自行生成认证框；
+  成功包围仍须通过同一个端点误差证书。该路径受 `kmax` 与 `Rmax` 双重预算约束，失败
+  只返回 `NotVerifiable`。
 
 若所有严格路径都只给出跨越阈值的区间、缺少候选特定证书，或输入使证书无法构造，则返回
 `NotVerifiable`。无效输入、非有限值和向外舍入失败同样失败关闭为 `NotVerifiable`，不得
