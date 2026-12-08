@@ -103,10 +103,18 @@ priv struct FmSummary {
   band2_accept_missing : Int32
   band2_backend_forgery_pass : Int32
   band2_inflation_forgery_pass : Int32
+  band2_inflation_sum : Int32
+  band2_inflation_count : Int32
+  band2_inflation_median : Float?
+  band2_bound_ratio_median : Float?
   band3_total : Int32
   band3_rejected : Int32
   band3_accepted : Int32
   band3_notver : Int32
+  band3_cert_ok : Int32
+  band3_accept_missing : Int32
+  band3_kappa_rejected : Int32
+  band3_kappa_missing_cert : Int32
   band3_ledger : Array[FmMiddleAcceptance]
   band3_ledger_violations : Int32
   band1_misses : Array[String]
@@ -503,6 +511,10 @@ fn fm_run_corpus(gate : FmGate, label : String) -> FmSummary {
   let mut band3_rejected : Int32 = 0
   let mut band3_accepted : Int32 = 0
   let mut band3_notver : Int32 = 0
+  let mut band3_cert_ok : Int32 = 0
+  let mut band3_accept_missing : Int32 = 0
+  let mut band3_kappa_rejected : Int32 = 0
+  let mut band3_kappa_missing_cert : Int32 = 0
   let mut band1_inflation_sum : Int32 = 0
   let mut band1_inflation_count : Int32 = 0
   let mut band2_inflation_sum : Int32 = 0
@@ -512,6 +524,7 @@ fn fm_run_corpus(gate : FmGate, label : String) -> FmSummary {
   let mut band3_ledger_violations : Int32 = 0
   let band3_ledger : Array[FmMiddleAcceptance] = []
   let band2_ratios : Array[Float] = []
+  let band2_inflation_values : Array[Float] = []
   let band3_ratios : Array[Float] = []
   let band1_misses : Array[String] = []
   let band2_false_kills : Array[String] = []
@@ -525,9 +538,12 @@ fn fm_run_corpus(gate : FmGate, label : String) -> FmSummary {
       let mut accept_missing : Int32 = 0
       let mut backend_forgery_pass : Int32 = 0
       let mut inflation_forgery_pass : Int32 = 0
+      let mut kappa_rejected : Int32 = 0
+      let mut kappa_missing_cert : Int32 = 0
       let mut inflation_sum : Int32 = 0
       let mut inflation_count : Int32 = 0
       let ratios : Array[Float] = []
+      let inflation_values : Array[Float] = []
       for seed = 0; seed < 10; seed = seed + 1 {
         let case = fm_make_case(mode, band, seed)
         let true_error = fm_error_inf(case.candidate, case.exact)
@@ -547,11 +563,20 @@ fn fm_run_corpus(gate : FmGate, label : String) -> FmSummary {
           Option::Some(value) => {
             inflation_sum = inflation_sum + value
             inflation_count = inflation_count + 1
+            inflation_values.push(Float::from_int(value))
           }
           Option::None => ()
         }
         if report.verdict.is_rejected() {
           rejected = rejected + 1
+          if band.label() == "middle" &&
+            report.reason.contains("κ 严格下界") {
+            kappa_rejected = kappa_rejected + 1
+            match report.certificate {
+              Option::None => kappa_missing_cert = kappa_missing_cert + 1
+              Option::Some(_) => ()
+            }
+          }
           if band.is_obvious() {
             let verified = match report.certificate {
               Option::Some(
@@ -682,12 +707,20 @@ fn fm_run_corpus(gate : FmGate, label : String) -> FmSummary {
           for ratio in ratios {
             band2_ratios.push(ratio)
           }
+          for value in inflation_values {
+            band2_inflation_values.push(value)
+          }
         }
         Middle => {
           band3_total = band3_total + 10
           band3_rejected = band3_rejected + rejected
           band3_accepted = band3_accepted + accepted
           band3_notver = band3_notver + notver
+          band3_cert_ok = band3_cert_ok + accept_cert_ok
+          band3_accept_missing = band3_accept_missing + accept_missing
+          band3_kappa_rejected = band3_kappa_rejected + kappa_rejected
+          band3_kappa_missing_cert = band3_kappa_missing_cert +
+            kappa_missing_cert
           band3_inflation_sum = band3_inflation_sum + inflation_sum
           band3_inflation_count = band3_inflation_count + inflation_count
           for ratio in ratios {
@@ -736,10 +769,18 @@ fn fm_run_corpus(gate : FmGate, label : String) -> FmSummary {
     band2_accept_missing,
     band2_backend_forgery_pass,
     band2_inflation_forgery_pass,
+    band2_inflation_sum,
+    band2_inflation_count,
+    band2_inflation_median: fm_median(band2_inflation_values),
+    band2_bound_ratio_median: fm_median(band2_ratios),
     band3_total,
     band3_rejected,
     band3_accepted,
     band3_notver,
+    band3_cert_ok,
+    band3_accept_missing,
+    band3_kappa_rejected,
+    band3_kappa_missing_cert,
     band3_ledger,
     band3_ledger_violations,
     band1_misses,
