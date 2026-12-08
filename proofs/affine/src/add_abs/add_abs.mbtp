@@ -1,0 +1,14 @@
+fn abs_i32(x : Int32) -> Int32 {
+  if x < 0 {
+    -x
+  } else {
+    x
+  }
+}
+
+lemma add_radius_bound(a1 : Int32, a2 : Int32, b1 : Int32, b2 : Int32) where {
+  proof_ensure:
+    abs_i32(a1 + b1) + abs_i32(a2 + b2) <=
+    (abs_i32(a1) + abs_i32(a2)) + (abs_i32(b1) + abs_i32(b2)),
+} {
+}
