@@ -189,6 +189,46 @@ r_(n+1) = next_up(next_up(r_n * (1 + eps_inf)) + delta0)
 `NotVerifiable`。无效输入、非有限值和向外舍入失败同样失败关闭为 `NotVerifiable`，不得
 返回带 NaN 的 `Certified` 结果。
 
+## 自包含判定证书
+
+终态判定可以编译为自包含、可独立复核的证书。`NotVerifiable` 没有结论，因此永不签发
+证书。当前签发范围只包括能由最小复核器独立重放的终态证明：免 κ 区间下界否决、Krawczyk
+认证接受和候选自认证膨胀接受；没有可重放证明的旧严格路径仍保留原判定，但不伪造证书。
+
+### 接受证书
+
+接受证书携带完整的 `A`、`b`、候选 `x_hat`、近似逆 `R`、证明盒 `X`、认证盒 `B`、
+端点误差上界、阈值、后端标签和判定摘要。两个盒子的关系是
+
+```text
+K_naive(X) subset int(X)
+B = X intersect K_naive(X)
+U_cert(x_hat) = max_j max(|x_hat_j - B.lower_j|, |x_hat_j - B.upper_j|)
+```
+
+签发时从已验证的证明盒出发，用固定 naive Krawczyk 算子重新生成规范证明，因此仿射后端
+产生的接受判定也能被同一个最小复核器重放。复核器逐位核对 `A`、`b`、`x_hat` 和摘要，
+重算 `K_naive(X) subset int(X)`、交集 `B`、端点误差上界，并要求
+`U_cert(x_hat) <= epsilon`。`B` 是真实解的严格包围，故端点公式给出候选误差上界。
+
+### 拒绝证书
+
+拒绝证书携带 `d_lower`、`r_lower`、`norm_upper`、阈值和摘要。复核器只重算区间残差、
+矩阵行范数上界与向下舍入的商，并要求
+
+```text
+d_lower = next_down(r_lower / norm_upper) > epsilon
+```
+
+伪造的盒、端点、上界、后端标签、阈值、候选或摘要都不能通过复核。
+
+### 复核器信任边界
+
+`verify_certificate` 只做位级输入一致性检查、固定区间乘加、一次固定 naive Krawczyk
+包含检查与比较；它不运行膨胀循环、不选择后端、不运行 Neumann 估计或任何回退策略。
+复核器仍必须信任其自身的区间算术、`Float` 向外舍入和固定 Krawczyk 公式。这只把可信
+计算基（TCB）从完整判定引擎缩小到最小复核器，并不把 TCB 归零。
+
 ## 回归含义
 
 同一候选在包含它的不同初始盒中必须得到一致判定。若一个包含候选的宽盒返回
