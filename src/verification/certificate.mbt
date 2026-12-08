@@ -225,20 +225,214 @@ pub fn RefutationCertificate::issue(
 }
 
 ///|
-/// Verify a self-contained certificate against the original inputs.
+fn certificate_float_bits_equal(left : Float, right : Float) -> Bool {
+  left.reinterpret_as_uint() == right.reinterpret_as_uint()
+}
+
+///|
+fn certificate_vector_bits_equal(
+  left : Array[Float],
+  right : Array[Float],
+) -> Bool {
+  if left.length() != right.length() {
+    return false
+  }
+  for i = 0; i < left.length(); i = i + 1 {
+    if !certificate_float_bits_equal(left[i], right[i]) {
+      return false
+    }
+  }
+  true
+}
+
+///|
+fn certificate_matrix_bits_equal(
+  left : Array[Array[Float]],
+  right : Array[Array[Float]],
+) -> Bool {
+  if left.length() != right.length() {
+    return false
+  }
+  for i = 0; i < left.length(); i = i + 1 {
+    if !certificate_vector_bits_equal(left[i], right[i]) {
+      return false
+    }
+  }
+  true
+}
+
+///|
+fn certificate_inputs_match(
+  certificate_matrix : Array[Array[Float]],
+  certificate_rhs : Array[Float],
+  certificate_candidate : Array[Float],
+  matrix : Array[Array[Float]],
+  rhs : Array[Float],
+  candidate : Array[Float],
+) -> Bool {
+  certificate_matrix_bits_equal(certificate_matrix, matrix) &&
+  certificate_vector_bits_equal(certificate_rhs, rhs) &&
+  certificate_vector_bits_equal(certificate_candidate, candidate)
+}
+
+///|
+fn certificate_box_is_valid(box : IntervalVector) -> Bool {
+  for value in box.values {
+    if !value.is_valid() {
+      return false
+    }
+  }
+  true
+}
+
+///|
+fn certificate_matrix_shape_is_square(matrix : Array[Array[Float]]) -> Bool {
+  if matrix.length() == 0 {
+    return false
+  }
+  for row in matrix {
+    if row.length() != matrix.length() {
+      return false
+    }
+  }
+  true
+}
+
+///|
+fn verify_acceptance_certificate(
+  certificate : AcceptanceCertificate,
+  matrix : Array[Array[Float]],
+  rhs : Array[Float],
+  candidate : Array[Float],
+) -> Bool {
+  if !certificate_inputs_match(
+      certificate.matrix,
+      certificate.rhs,
+      certificate.candidate,
+      matrix,
+      rhs,
+      candidate,
+    ) {
+    return false
+  }
+  if !certificate_matrix_shape_is_square(matrix) ||
+    rhs.length() != matrix.length() ||
+    candidate.length() != matrix.length() ||
+    certificate.box.length() != matrix.length() ||
+    certificate.inverse_approx.length() != matrix.length() ||
+    !certificate_box_is_valid(certificate.box) ||
+    !is_finite(certificate.threshold) ||
+    certificate.threshold < 0.0 ||
+    !is_finite(certificate.endpoint_error_upper) ||
+    certificate.endpoint_error_upper < 0.0 {
+    return false
+  }
+  let endpoint = enclosure_error_upper(candidate, certificate.box)
+  if !certificate_float_bits_equal(endpoint, certificate.endpoint_error_upper) ||
+    endpoint > certificate.threshold {
+    return false
+  }
+  let expected_summary = acceptance_summary(
+    certificate.backend,
+    certificate.threshold,
+    certificate.endpoint_error_upper,
+    certificate.box,
+  )
+  if certificate.summary != expected_summary {
+    return false
+  }
+  let matrix_intervals = match real_matrix_as_intervals(matrix) {
+    Ok(value) => value
+    Err(_) => return false
+  }
+  let rhs_intervals = point_interval_vector(rhs)
+  let image = match
+    try_krawczyk_operator(
+      matrix_intervals,
+      rhs_intervals,
+      certificate.inverse_approx,
+      certificate.box,
+    ) {
+    Ok(value) => value
+    Err(_) => return false
+  }
+  vector_is_strictly_inside(image, certificate.box)
+}
+
+///|
+fn verify_refutation_certificate(
+  certificate : RefutationCertificate,
+  matrix : Array[Array[Float]],
+  rhs : Array[Float],
+  candidate : Array[Float],
+) -> Bool {
+  if !certificate_inputs_match(
+      certificate.matrix,
+      certificate.rhs,
+      certificate.candidate,
+      matrix,
+      rhs,
+      candidate,
+    ) {
+    return false
+  }
+  if !certificate_matrix_shape_is_square(matrix) ||
+    rhs.length() != matrix.length() ||
+    candidate.length() != matrix.length() ||
+    !is_finite(certificate.threshold) ||
+    certificate.threshold < 0.0 ||
+    !is_finite(certificate.d_lower) ||
+    !is_finite(certificate.r_lower) ||
+    !is_finite(certificate.norm_upper) {
+    return false
+  }
+  let r_lower = match r_lower_inf(matrix, rhs, candidate) {
+    Option::Some(value) => value
+    Option::None => return false
+  }
+  let norm_upper = norm_upper_inf(matrix)
+  let d_lower = match lower_bound_candidate(matrix, rhs, candidate) {
+    Option::Some(value) => value
+    Option::None => return false
+  }
+  if !certificate_float_bits_equal(r_lower, certificate.r_lower) ||
+    !certificate_float_bits_equal(norm_upper, certificate.norm_upper) ||
+    !certificate_float_bits_equal(d_lower, certificate.d_lower) ||
+    !(d_lower > certificate.threshold) {
+    return false
+  }
+  certificate.summary ==
+  refutation_summary(
+    certificate.threshold,
+    certificate.d_lower,
+    certificate.r_lower,
+    certificate.norm_upper,
+  )
+}
+
+///|
+/// Minimal trusted certificate verifier.
 ///
-/// TEMPORARY TDD STUB: this first version trusts certificate fields without
-/// recomputing them. The forged-certificate test must fail against it before the
-/// arithmetic replay implementation replaces this body.
+/// It performs only bitwise input checks, interval arithmetic, and comparisons:
+/// no inflation loop, backend selection, Neumann estimate, or fallback path.
+/// For acceptance it recomputes the candidate endpoint bound and replays one
+/// fixed naive Krawczyk inclusion on the certificate's proof box. For
+/// refutation it recomputes the interval residual lower bound and requires
+/// `d_lower > threshold`.
+///
+/// Honest trust boundary: this verifier is only as sound as the interval
+/// arithmetic and the fixed Krawczyk formula it invokes. It minimizes the TCB
+/// relative to the full verdict engine; it does not eliminate that TCB.
 pub fn verify_certificate(
   certificate : CredibilityCertificate,
   matrix : Array[Array[Float]],
   rhs : Array[Float],
   candidate : Array[Float],
 ) -> Bool {
-  let _ = certificate
-  let _ = matrix
-  let _ = rhs
-  let _ = candidate
-  true
+  match certificate {
+    Acceptance(value) =>
+      verify_acceptance_certificate(value, matrix, rhs, candidate)
+    Refutation(value) =>
+      verify_refutation_certificate(value, matrix, rhs, candidate)
+  }
 }
