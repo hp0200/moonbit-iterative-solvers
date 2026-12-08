@@ -1,0 +1,362 @@
+# `moon prove` 与契约验证能力边界侦察
+
+日期：2026-12-08。范围：只做工具链与不变式可行性探测，不改生产逻辑。
+
+## 结论摘要
+
+- 本机 `moon 0.1.20261102 (ea07287 2026-11-02)` 提供 `moon prove`，可以把
+  proof-enabled 包降级到 WhyML 并调用 SMT solver。
+- 本机没有 `why3`、`z3`、`cvc5`、`alt-ergo` 的 PATH 命令。补齐官方 Z3 5.5.0
+  可执行文件后，官方最小示例与整数骨架均被真实证明；`moon prove` 的即时阻塞点是
+  SMT solver，而不是独立的 `why3` CLI（实测没有 `why3` 命令也能完成证明）。
+- 当前契约逻辑支持 `Bool`、整数族、`FixedArray`、量词、循环不变量、前置/后置条件与
+  lemma；不支持 `Float`/`Double`，也不支持生产代码使用的 `Array[T]` 下标与长度。
+- 因此：
+  - a) `radius(concrete(AffineForm)) >= 0`：**不可表达**。生产类型是
+    `AffineForm { center : Float, coeffs : Array[Float] }`，`Float` 与 `Array` 两层都在
+    契约逻辑入口被拒绝。
+  - b) `|center| + sum|coeffs|` 的 mul 归纳单调方向：**受限**。生产 Float 表述不可表达；
+    用 `Int32 + FixedArray[Int32]` 写出的数学骨架被证明，但它不是生产 Float 实现的形式化
+    证明，不能替代 IEEE 浮点舍入正确性。
+
+## 工具链与命令
+
+```text
+$ moon version
+moon 0.1.20261102 (ea07287 2026-11-02)
+
+Feature flags enabled: rr_moon_mod, rr_moon_pkg
+```
+
+```text
+$ moon prove --help
+Prove the current package
+
+Set `MOON_PROVE_PRELUDE_OVERRIDE` to a directory containing `moonbit_builtin_prelude.mlw` to replace the toolchain's proof prelude.
+
+Usage: moon.exe prove [OPTIONS] [PATH]
+
+Options:
+      --why3-config <PATH>
+          Use a user-supplied Why3 configuration file instead of the generated default
+```
+
+初次运行 `moon prove` 的求解器缺失原文：
+
+```text
+Error: failed to locate any SMT solver for `moon prove`: searched for `alt-ergo`, `cvc5`, `z3` in PATH. You can also set ALTERGOPATH, CVC5PATH, or Z3PATH. Install at least one of: Alt-Ergo, CVC5, Z3.
+```
+
+为完成侦察，本机临时下载并前置了官方 Z3 5.5.0：
+
+```text
+$ z3 --version
+Z3 version 5.5.0 - 64 bit - build hashcode a73b5d76aeb833b3e5a7cc4be0d5d4a300994b6c
+```
+
+官方文档来源：`moonbitlang/moonbit-docs` 的 `next/language/verification.md`、
+`moon explain --attribute '#proof_pure'`、`#proof_external`、`#proof_import`，以及
+`moon explain --diagnostic missing_invariant/missing_reasoning`。
+
+## 可表达的断言形态
+
+包级开关：
+
+```moonbit
+proof_enabled = true
+```
+
+已验证的概念模型：
+
+- `.mbt`：可执行函数、`where { ... }` 契约、`proof_assert`、循环
+  `proof_invariant` / `proof_yield` / `proof_reasoning`、`proof_decrease`、
+  `proof_axiomatized`。
+- `.mbtp`：`predicate`、`lemma`、逻辑侧辅助函数。
+- `#proof_pure`：无副作用程序函数同时供执行侧和证明侧使用；文档说明其暂不支持契约和
+  递归/互递归。
+- `#proof_external` / `#proof_import`：把抽象类型或逻辑符号映射到 Why3，属于可信边界。
+- 支持 `Bool`、`Byte`、`Int`、`UInt`、`Int64`、`UInt64`；整数在证明模型中按数学整数
+  处理。`FixedArray` 与 `ReadOnlyArray` 在证明 prelude 中有模型。
+- `Float`、`Double` 不在证明 prelude 中，且比较/算术/浮点常量在 logic body 与
+  contracted function body 都被拒绝。
+- 生产代码使用的 `Array[T]` 也不在证明 prelude 中；`length()` 与下标访问均报
+  `unsupported primitive operator`。整数骨架因此改用 `FixedArray[Int32]`。
+
+## 官方最小示例
+
+临时模块 `probe/prove-min` 中：
+
+```moonbit
+// moon.pkg
+proof_enabled = true
+```
+
+```moonbit
+// probe.mbtp
+predicate nonnegative(x : Int32) {
+  0 <= x
+}
+```
+
+```moonbit
+// prove-min.mbt
+pub fn clamp_zero(x : Int32) -> Int32 where {
+  proof_ensure: result => nonnegative(result) && x <= result,
+} {
+  if x < 0 {
+    0
+  } else {
+    x
+  }
+}
+```
+
+`moon check` 通过，`moon prove` 原文：
+
+```text
+probe/prove-min
+  Succeeded: 1 goals proved
+
+Summary:
+  1 of 1 packages proved
+  1 goals proved
+```
+
+## 尝试 a：`radius(concrete(AffineForm)) >= 0`
+
+目标陈述不加前置条件：对任意 `AffineForm`，只要 `concrete` 成功，返回区间的半径应非负。
+生产实现的 `center` 和 `coeffs` 是 `Float` / `Array[Float]`。先写最直接的 Float 切片：
+
+```moonbit
+pub fn concrete_radius_attempt(
+  center : Float,
+  coeffs : Array[Float],
+) -> Float where {
+  proof_ensure: result => 0.0 <= result,
+} {
+  let mut radius : Float = 0.0
+  for i = 0; i < coeffs.length(); i = i + 1 {
+    let coefficient = coeffs[i]
+    radius = radius +
+      (if coefficient < 0.0 { -coefficient } else { coefficient })
+  }
+  let lower = center - radius
+  let upper = center + radius
+  (upper - lower) / 2.0
+}
+```
+
+结论：**不可表达**。原文：
+
+```text
+Error: [4207]
+   ╭─[ .../probe_float_attempt/radius_attempt.mbt:5:27 ]
+   │
+ 5 │   proof_ensure: result => 0.0 <= result,
+   │                           ─┬─
+   │                            ╰─── only Bool, Byte, Int, UInt, Int64, and UInt64 constants are supported in logic body
+───╯
+Error: [4207]
+   ╭─[ .../probe_float_attempt/radius_attempt.mbt:5:27 ]
+   │
+ 5 │   proof_ensure: result => 0.0 <= result,
+   │                           ──────┬──────
+   │                                 ╰──────── unsupported primitive operator in logic body
+───╯
+Error: [4014]
+   ╭─[ .../probe_float_attempt/radius_attempt.mbt:5:34 ]
+   │
+ 5 │   proof_ensure: result => 0.0 <= result,
+   │                                  ───┬──
+   │                                     ╰──── Expr Type Mismatch
+        has type : Float
+        wanted   : Double
+───╯
+Error: [4207]
+   ╭─[ .../probe_float_attempt/radius_attempt.mbt:7:28 ]
+   │
+ 7 │   let mut radius : Float = 0.0
+   │                            ─┬─
+   │                             ╰─── only Bool, Byte, Int, UInt, Int64, and UInt64 constants are supported in contracted function body
+───╯
+Error: [4207]
+   ╭─[ .../probe_float_attempt/radius_attempt.mbt:9:23 ]
+   │
+ 9 │     let coefficient = coeffs[i]
+   │                       ────┬────
+   │                           ╰────── unsupported primitive operator in contracted function body
+───╯
+```
+
+`Array[Int32]` 也不是可用的逻辑容器；单独的 `Array` 探针得到：
+
+```text
+Error: [4207]
+   ╭─[ .../probe_array/array_access.mbt:2:22 ]
+   │
+ 2 │   proof_require: 0 < xs.length(),
+   │                      ─────┬─────
+   │                           ╰─────── unsupported primitive operator in logic body
+───╯
+Error: [4207]
+   ╭─[ .../probe_array/array_access.mbt:3:37 ]
+   │
+ 3 │   proof_ensure: result => result == xs[0],
+   │                                     ──┬──
+   │                                       ╰── unsupported primitive operator in logic body
+───╯
+```
+
+为判断“数学内容本身是否困难”，另写 `Int32 + FixedArray[Int32]` 骨架：
+
+```moonbit
+pub fn radius_model(coeffs : FixedArray[Int32]) -> Int32 where {
+  proof_ensure: result => 0 <= result,
+} {
+  let mut sum : Int32 = 0
+  for i = 0; i < coeffs.length(); i = i + 1 {
+    if coeffs[i] < 0 {
+      sum = sum - coeffs[i]
+    } else {
+      sum = sum + coeffs[i]
+    }
+  } nobreak {
+    sum
+  } where {
+    proof_invariant: 0 <= sum,
+    proof_invariant: 0 <= i,
+    proof_invariant: i <= coeffs.length(),
+    proof_reasoning: (
+      #| Each branch adds a nonnegative quantity to `sum`.
+      #|
+    ),
+  }
+}
+
+pub fn concrete_radius_model(
+  center : Int32,
+  coeffs : FixedArray[Int32],
+) -> Int32 where {
+  proof_ensure: result => 0 <= result,
+} {
+  let radius = radius_model(coeffs)
+  let lower = center - radius
+  let upper = center + radius
+  (upper - lower) / 2
+}
+```
+
+该整数骨架与包内另一条单调性一起得到：
+
+```text
+probe/prove-min/probe_int
+  Succeeded: 4 goals proved
+
+Summary:
+  1 of 1 packages proved
+  4 goals proved
+```
+
+这证明的是整数/无舍入骨架，不是生产 `Float` 实现；不能把它写成“AffineForm 半径非负已形式化”。
+
+## 尝试 b：mul 归纳中的范数单调方向
+
+本次实际尝试的可表达切片是：若中心的绝对值与每个系数绝对值逐项支配，则
+
+```text
+|center_L| + sum|coeff_L| <= |center_R| + sum|coeff_R|
+```
+
+这是 mul 归纳可用的“向外放大不会缩小范数”方向，不是完整的 mul 包含不变式。完整目标
+“输入盒含真值 ⇒ 输出 concrete 盒含真值”没有在本轮证明，也不把下面的骨架冒充完整证明。
+
+直接 Float 切片：
+
+```moonbit
+pub fn mul_norm_monotone_attempt(
+  left_center : Float,
+  right_center : Float,
+  left_coeff : Float,
+  right_coeff : Float,
+) -> Bool where {
+  proof_require: 0.0 <= left_center,
+  proof_require: left_center <= right_center,
+  proof_require: 0.0 <= left_coeff,
+  proof_require: left_coeff <= right_coeff,
+  proof_ensure: result => result,
+} {
+  (left_center + left_coeff) <= (right_center + right_coeff)
+}
+```
+
+结论同样为 **不可表达**。原文节选：
+
+```text
+Error: [4207]
+   ╭─[ .../probe_float_attempt/norm_attempt.mbt:7:18 ]
+   │
+ 7 │   proof_require: 0.0 <= left_center,
+   │                  ─┬─
+   │                   ╰─── only Bool, Byte, Int, UInt, Int64, and UInt64 constants are supported in logic body
+───╯
+Error: [4207]
+   ╭─[ .../probe_float_attempt/norm_attempt.mbt:8:18 ]
+   │
+ 8 │   proof_require: left_center <= right_center,
+   │                  ─────────────┬─────────────
+   │                               ╰─────────────── unsupported primitive operator in logic body
+───╯
+Error: [4207]
+    ╭─[ .../probe_float_attempt/norm_attempt.mbt:13:3 ]
+    │
+ 13 │   (left_center + left_coeff) <= (right_center + right_coeff)
+    │   ─────────────────────────────┬────────────────────────────
+    │                                ╰────────────────────────────── unsupported primitive operator in contracted function body
+────╯
+```
+
+整数骨架使用 `FixedArray[Int32]`，并在循环中维护 `left_norm <= right_norm` 不变量；
+逐项支配作为 `proof_require` 量词传入。该骨架与尝试 a 合计 4 goals 由 Z3 证明。
+
+为排除“证明器一律通过”，另建故意错误的后置条件：
+
+```moonbit
+pub fn bad_contract(x : Int32) -> Int32 where {
+  proof_ensure: result => result == x + 1,
+} {
+  x
+}
+```
+
+原文：
+
+```text
+probe/prove-min/probe_negative
+  Failed: 0 goals proved, 1 timeout
+  Failed goals: 1
+```
+
+证明报告中的目标与解释：
+
+```json
+{"result":"proof_failure","summary":{"valid":0,"invalid":0,"timeout":1},"failures":[{"goal":"bad_contract'vc","explanation":"postcondition","headline":"cannot prove postcondition","result":"Timeout"}]}
+```
+
+故整数骨架的通过不是空证明；但它是整数模型，不是 Float 生产实现。
+
+## 推进范围建议
+
+1. **不要**把整数骨架或实数骨架写成“生产 Float 代码已验证”。当前生产核心是
+   `Float`/`Array[Float]`，而契约层两者都不支持。
+2. 若继续形式化，先把待证性质拆成独立的数学模型包：用 `Int32` 或 `FixedArray` 表示
+   符号池与系数，证明不带舍入的代数骨架。该骨架可用于审查 mul 的数学方向，但不能
+   覆盖 IEEE 浮点舍入。
+3. 若必须覆盖浮点舍入，需要新增 proof prelude 或 `#proof_external`/`#proof_import`
+   的 Why3 `real` 模型，并把 `next_up`/`next_down` 作为显式抽象函数或公理。这样仍会把
+   舍入实现放进可信边界；不应声称完成了 IEEE-754 位级验证。
+4. 生产包目前不能直接作为 proof 依赖使用：`AffineForm` 字段私有、使用 `Array[Float]`，
+   且没有 `#proof_pure` 桥接。形式化应放在独立 proof 包中，以 `.mbtp` 谓词和
+   `FixedArray` 模型表达，不修改生产逻辑。
+5. 若未来继续推进，建议优先顺序：整数/实数骨架证明 mul 范数单调性 → 明确可信边界 →
+   再评估是否需要浮点舍入模型。当前阶段不建议把 `moon prove` 接入生产 CI；先把工具链
+   与 solver 版本固定到隔离环境，再决定是否值得承担维护成本。
