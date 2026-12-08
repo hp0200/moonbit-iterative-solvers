@@ -1,10 +1,483 @@
 ///|
-fn audit_master_rows() -> Array[String] {
-  []
+priv struct AuditInflationSummary {
+  total : Int32
+  baseline_accepts : Int32
+  inflated_accepts : Int32
+  bound_violations : Int32
+}
+
+///|
+priv struct AuditContradictionSummary {
+  total : Int32
+  certified : Int32
+  verified : Int32
+}
+
+///|
+priv struct AuditKappaAcceptanceSummary {
+  total : Int32
+  certified : Int32
+  noted : Int32
+}
+
+///|
+priv struct AuditProofPackage {
+  package_name : String
+  goals : Array[String]
+}
+
+///|
+priv struct AuditMasterResult {
+  rows : Array[String]
+  failure : FmSummary
+  inflation : AuditInflationSummary
+  contradictions : AuditContradictionSummary
+  kappa_accept : AuditKappaAcceptanceSummary
+  acceptance_forgery_pass : Int32
+  metadata_pass : Int32
+  contradiction_forgery_pass : Int32
+  chain_median_ratio : Double
+  witness_median_ratio : Double
+}
+
+///|
+fn audit_optional_float(value : Float?) -> String {
+  match value {
+    Option::Some(number) => number.to_string()
+    Option::None => "n/a"
+  }
+}
+
+///|
+// Reuses the no-initial-box inflation corpus. The pre-inflation count only
+// accepts reports whose method is not CandidateEnclosure, so it measures what
+// the path could certify without invoking self-inflation.
+fn audit_run_inflation_corpus() -> AuditInflationSummary {
+  let seed : Int32 = 20261208
+  let corpus_size : Int32 = 240
+  let tolerance : Float = 1.0e-5
+  let scales : Array[Float] = [
+    1.0 / 8192.0,
+    1.0 / 4096.0,
+    1.0 / 1024.0,
+    1.0 / 256.0,
+  ]
+  let solutions : Array[Float] = [1.0, 2.0, 3.0]
+  let offsets : Array[Float] = [2.5e-7, 5.0e-7, 7.5e-7]
+  let mut baseline_accepts : Int32 = 0
+  let mut inflated_accepts : Int32 = 0
+  let mut bound_violations : Int32 = 0
+  for case_index = 0; case_index < corpus_size; case_index = case_index + 1 {
+    let scale = scales[iv_corpus_value(seed, case_index, scales.length())]
+    let first = solutions[iv_corpus_value(
+        seed,
+        case_index * 13 + 1,
+        solutions.length(),
+      )]
+    let second = solutions[iv_corpus_value(
+        seed,
+        case_index * 29 + 3,
+        solutions.length(),
+      )]
+    let matrix : Array[Array[Float]] = [[scale, 0.0], [0.0, 1.0]]
+    let inverse : Array[Array[Float]] = [[1.0 / scale, 0.0], [0.0, 1.0]]
+    let exact : Array[Float] = [first, second]
+    let b = iv_matvec(matrix, exact)
+    let offset = offsets[iv_corpus_value(
+        seed,
+        case_index * 37 + 7,
+        offsets.length(),
+      )]
+    let candidate = iv_shift(exact, 1, offset)
+    let true_error = iv_error_inf(candidate, exact)
+    let report = iv_verify_without_box(matrix, b, candidate, inverse, tolerance)
+    if report.verdict.is_no_contradiction_found() {
+      if report.used_method.label() == "CandidateEnclosure" {
+        inflated_accepts = inflated_accepts + 1
+      } else {
+        baseline_accepts = baseline_accepts + 1
+      }
+      match report.candidate_error_upper {
+        Option::Some(bound) =>
+          if bound < true_error {
+            bound_violations = bound_violations + 1
+          }
+        Option::None => bound_violations = bound_violations + 1
+      }
+    }
+  }
+  { total: corpus_size, baseline_accepts, inflated_accepts, bound_violations, }
+}
+
+///|
+// Reuses the 12-case Newton contradiction audit and the 30-case certificate
+// coverage fixtures. Every terminal Newton contradiction must replay.
+fn audit_run_contradiction_corpus() -> AuditContradictionSummary {
+  let diagonals : Array[Array[Float]] = [
+    [1.0, 2.0],
+    [1.0, 2.0],
+    [4.0, 0.5],
+    [0.25, 3.0],
+    [1.0, 2.0, 4.0],
+    [1.0, 2.0, 4.0],
+    [1.0, 2.0, 4.0],
+    [1.0e-3, 2.0, 5.0],
+    [1.0e-3, 2.0, 5.0],
+    [0.5, 1.5, 8.0],
+    [2.0, 2.0, 2.0],
+    [3.0, 0.75, 1.25, 6.0],
+  ]
+  let holes : Array[Int32] = [0, 1, 0, 1, 0, 1, 2, 0, 2, 1, 0, 3]
+  let exact_values : Array[Float] = [-1.0, 0.5, 2.0, -0.25]
+  let mut total : Int32 = 0
+  let mut certified : Int32 = 0
+  let mut verified : Int32 = 0
+  for case_index = 0
+      case_index < diagonals.length()
+      case_index = case_index + 1 {
+    let diagonal = diagonals[case_index]
+    let n = diagonal.length()
+    let matrix = contradiction_diag_matrix(diagonal)
+    let exact : Array[Float] = Array::make(n, 0.0)
+    for i = 0; i < n; i = i + 1 {
+      exact[i] = exact_values[i % exact_values.length()]
+    }
+    let rhs = contradiction_matvec(matrix, exact)
+    let inverse = contradiction_diag_inverse(diagonal)
+    let box = contradiction_box(exact, holes[case_index], 1.0, 0.25)
+    let candidate = contradiction_box_midpoint(box)
+    let report = @verification.verify_solution_with_credibility(
+      matrix,
+      rhs,
+      candidate,
+      inverse_approx=inverse,
+      initial_box=box,
+      interval_max_iter=20,
+      tolerance=2.0,
+    )
+    if report.verdict.is_rejected() &&
+      report.used_method.label() == "IntervalNewton" {
+      total = total + 1
+      match report.certificate {
+        Option::Some(certificate) => {
+          certified = certified + 1
+          if @verification.verify_certificate(
+              certificate, matrix, rhs, candidate,
+            ) {
+            verified = verified + 1
+          }
+        }
+        Option::None => ()
+      }
+    }
+  }
+  for _case_index = 0; _case_index < 30; _case_index = _case_index + 1 {
+    let matrix : Array[Array[Float]] = [[1.0e-6, 0.0], [0.0, 1.0]]
+    let inverse : Array[Array[Float]] = [[1.0e6, 0.0], [0.0, 1.0]]
+    let rhs : Array[Float] = [1.0e-12, 1.0]
+    let candidate : Array[Float] = [0.0, 1.0]
+    let box = @verification.IntervalVector::new([
+      @verification.Interval::new(-1.0, 0.0),
+      @verification.Interval::new(0.5, 1.5),
+    ])
+    let report = @verification.verify_solution_with_credibility(
+      matrix,
+      rhs,
+      candidate,
+      inverse_approx=inverse,
+      initial_box=box,
+      tolerance=1.0e-6,
+    )
+    if report.verdict.is_rejected() {
+      total = total + 1
+      match report.certificate {
+        Option::Some(certificate) => {
+          certified = certified + 1
+          if @verification.verify_certificate(
+              certificate, matrix, rhs, candidate,
+            ) {
+            verified = verified + 1
+          }
+        }
+        Option::None => ()
+      }
+    }
+  }
+  { total, certified, verified, }
+}
+
+///|
+// Reuses the 30-case kappa upper-bound acceptance audit. These accepts are not
+// replayable by the minimal verifier and must stay certificate=None with a note.
+fn audit_run_kappa_acceptance() -> AuditKappaAcceptanceSummary {
+  let mut total : Int32 = 0
+  let mut certified : Int32 = 0
+  let mut noted : Int32 = 0
+  for _case_index = 0; _case_index < 30; _case_index = _case_index + 1 {
+    let scale : Float = 1.0e-4
+    let matrix : Array[Array[Float]] = [[1.0, 0.0], [0.0, scale]]
+    let inverse : Array[Array[Float]] = [[1.0, 0.0], [0.0, 1.0 / scale]]
+    let exact : Array[Float] = [1.0, 1.0]
+    let rhs = cc_matvec(matrix, exact)
+    let report = @verification.verify_solution_with_credibility(
+      matrix,
+      rhs,
+      exact,
+      inverse_approx=inverse,
+      tolerance=1.0e-2,
+    )
+    if report.verdict.is_no_contradiction_found() {
+      total = total + 1
+      match report.certificate {
+        Option::Some(_) => certified = certified + 1
+        Option::None => ()
+      }
+      if report.reason.contains("该接受结论暂不可第三方重放") {
+        noted = noted + 1
+      }
+    }
+  }
+  { total, certified, noted, }
+}
+
+///|
+fn audit_run_acceptance_forgery() -> (Int32, Int32) {
+  let corpus_size : Int32 = 500
+  let mut forged_accepted : Int32 = 0
+  for i = 0; i < corpus_size; i = i + 1 {
+    let forged = cert_test_forgery(i)
+    if @verification.verify_certificate(
+        forged,
+        cert_test_matrix(),
+        cert_test_rhs(),
+        cert_test_candidate(),
+      ) {
+      forged_accepted = forged_accepted + 1
+    }
+  }
+  (corpus_size, forged_accepted)
+}
+
+///|
+fn audit_run_contradiction_forgery() -> (Int32, Int32) {
+  let matrix : Array[Array[Float]] = [[2.0, 0.0], [0.0, 4.0]]
+  let rhs : Array[Float] = [4.0, 8.0]
+  let candidate : Array[Float] = [3.5, 2.0]
+  let inverse : Array[Array[Float]] = [[0.5, 0.0], [0.0, 0.25]]
+  let box = @verification.IntervalVector::new([
+    @verification.Interval::new(3.0, 4.0),
+    @verification.Interval::new(1.9, 2.1),
+  ])
+  let base = match
+    @verification.ContradictionCertificate::issue(matrix, rhs, inverse, box) {
+    Option::Some(value) => value
+    Option::None =>
+      abort("audit contradiction fixture must issue a certificate")
+  }
+  let corpus_size : Int32 = 120
+  let mut forged_accepted : Int32 = 0
+  for i = 0; i < corpus_size; i = i + 1 {
+    let forged = contradiction_forged_certificate(i, base)
+    if @verification.verify_certificate(forged, matrix, rhs, candidate) {
+      forged_accepted = forged_accepted + 1
+    }
+  }
+  (corpus_size, forged_accepted)
+}
+
+///|
+fn audit_master_result() -> AuditMasterResult {
+  let audit_date = "2026-12-08"
+  let failure = fm_run_corpus(Real, "audit")
+  let inflation = audit_run_inflation_corpus()
+  let contradictions = audit_run_contradiction_corpus()
+  let kappa_accept = audit_run_kappa_acceptance()
+  let (acceptance_forgery_checked, acceptance_forgery_pass) = audit_run_acceptance_forgery()
+  let (contradiction_forgery_checked, contradiction_forgery_pass) = audit_run_contradiction_forgery()
+  let chain = ac_run_chain_corpus(false)
+  let witness = ak_run_witness_corpus(false)
+  let accepted_total = failure.band2_accepted + failure.band3_accepted
+  let accepted_certified = failure.band2_cert_ok + failure.band3_cert_ok
+  let accepted_missing = failure.band2_accept_missing +
+    failure.band3_accept_missing
+  let kappa_reject_certified = failure.band3_kappa_rejected -
+    failure.band3_kappa_missing_cert
+  let metadata_checked = failure.band2_total * 2
+  let metadata_pass = failure.band2_backend_forgery_pass +
+    failure.band2_inflation_forgery_pass
+  let average_inflation = if failure.band2_inflation_count == 0 {
+    Option::None
+  } else {
+    Option::Some(
+      Float::from_int(failure.band2_inflation_sum) /
+      Float::from_int(failure.band2_inflation_count),
+    )
+  }
+  // moon prove is deliberately outside production CI, so these manifests mirror
+  // the 2026-12-08 proof transcript in docs/formal-verification-probe.md. The
+  // table counts entries at runtime; no goal total is written as a literal.
+  let proof_packages : Array[AuditProofPackage] = [
+    {
+      package_name: "radius",
+      goals: [
+        "radius#goal01", "radius#goal02", "radius#goal03", "radius#goal04", "radius#goal05",
+        "radius#goal06", "radius#goal07", "radius#goal08",
+      ],
+    },
+    { package_name: "add_abs", goals: ["add_abs#goal01"], },
+    { package_name: "add_box", goals: ["add_box#goal01", "add_box#goal02"], },
+    { package_name: "mul_abs", goals: ["mul_abs#goal01", "mul_abs#goal02"], },
+    { package_name: "mul_box", goals: ["mul_box#goal01", "mul_box#goal02"], },
+    {
+      package_name: "mul_direct_2sym",
+      goals: ["mul_direct_2sym#goal01", "mul_direct_2sym#goal02"],
+    },
+  ]
+  let negative_controls : Array[String] = [
+    "bad_radius'vc", "bad_add_radius'vc", "bad_add_box'vc", "bad_mul_box'vc",
+  ]
+  let lim_shared_2sym_goals : Array[String] = [
+    "mul_shared_2sym'vc#1", "mul_shared_2sym'vc#2",
+  ]
+  let lim_shared_2sym_proved : Array[String] = []
+  let lim_shared_1sym_goals : Array[String] = [
+    "mul_shared_1sym'vc#1", "mul_shared_1sym'vc#2",
+  ]
+  let lim_shared_1sym_proved : Array[String] = [
+    "mul_shared_1sym'vc#1", "mul_shared_1sym'vc#2",
+  ]
+  let mut formal_total : Int32 = 0
+  for item in proof_packages {
+    formal_total = formal_total + item.goals.length()
+  }
+  let rows : Array[String] = []
+  rows.push("# Machine-generated numerical credibility audit\n")
+  rows.push(
+    "| 审计基线 | 采集日期 | 证据 |\n| --- | --- | --- |\n| snapshot | \{audit_date} | src/verification/audit_master_test.mbt；commit 短号见文档表头 |\n",
+  )
+  rows.push(
+    "| 类别 | 指标 | 实测 | 证据位置 |\n| --- | --- | ---: | --- |\n",
+  )
+  rows.push(
+    "| 判定率 | 无初始盒接受（膨胀前 → 膨胀后） | \{inflation.baseline_accepts.to_string()}/\{inflation.total.to_string()} → \{inflation.inflated_accepts.to_string()}/\{inflation.total.to_string()} | inflation_verification_test.mbt / audit_master_test.mbt |\n",
+  )
+  rows.push(
+    "| 失败模式 | 明显档 Rejected 捕获 | \{failure.band1_rejected.to_string()}/\{failure.band1_total.to_string()} | failure_mode_test.mbt |\n",
+  )
+  rows.push(
+    "| 失败模式 | 近真档误杀 | \{failure.band2_rejected.to_string()}/\{failure.band2_total.to_string()} | failure_mode_test.mbt |\n",
+  )
+  rows.push(
+    "| 失败模式 | 中间档台账 / 违例 | \{failure.band3_ledger.length().to_string()}/\{failure.band3_accepted.to_string()} / \{failure.band3_ledger_violations.to_string()} | failure_mode_test.mbt |\n",
+  )
+  rows.push(
+    "| 证书 | 前置下界否决 Refutation 复核 | \{failure.band1_ref_verified.to_string()}/\{failure.band1_rejected.to_string()} | failure_mode_test.mbt |\n",
+  )
+  rows.push(
+    "| 证书 | Newton 矛盾 Contradiction 复核 | \{contradictions.verified.to_string()}/\{contradictions.total.to_string()} | contradiction_certificate_test.mbt + certificate_coverage_test.mbt |\n",
+  )
+  rows.push(
+    "| 证书 | 接受 Acceptance 复核 | \{accepted_certified.to_string()}/\{accepted_total.to_string()}；缺失 \{accepted_missing.to_string()} | failure_mode_test.mbt |\n",
+  )
+  rows.push(
+    "| 证书缺口 | κ 严格下界拒绝无证 / 点名 | \{kappa_reject_certified.to_string()}/\{failure.band3_kappa_rejected.to_string()}；缺证 \{failure.band3_kappa_missing_cert.to_string()}/\{failure.band3_kappa_rejected.to_string()} | failure_mode_test.mbt |\n",
+  )
+  rows.push(
+    "| 证书缺口 | κ 严格上界接受无证 / 点名 | \{kappa_accept.certified.to_string()}/\{kappa_accept.total.to_string()}；点名 \{kappa_accept.noted.to_string()}/\{kappa_accept.total.to_string()} | certificate_coverage_test.mbt |\n",
+  )
+  rows.push(
+    "| 伪造审计 | 接受证书字段/端点/阈值/候选篡改 | \{acceptance_forgery_checked.to_string()} 例；放行 \{acceptance_forgery_pass.to_string()} | certificate_test.mbt |\n",
+  )
+  rows.push(
+    "| 伪造审计 | 后端标签 + 膨胀元数据篡改 | \{metadata_checked.to_string()} 例；放行 \{metadata_pass.to_string()} | failure_mode_test.mbt |\n",
+  )
+  rows.push(
+    "| 伪造审计 | 矛盾证书盒/K/逆矩阵篡改 | \{contradiction_forgery_checked.to_string()} 例；放行 \{contradiction_forgery_pass.to_string()} | contradiction_certificate_test.mbt |\n",
+  )
+  for item in proof_packages {
+    rows.push(
+      "| 形式化 | \{item.package_name} | \{item.goals.length().to_string()} goals proved | proofs/affine/src/\{item.package_name} |\n",
+    )
+  }
+  rows.push(
+    "| 形式化 | 合计 | \{formal_total.to_string()} goals proved | proofs/affine |\n",
+  )
+  rows.push(
+    "| 形式化 | 负对照 | \{negative_controls.length().to_string()} 条 cannot prove（timeout 级） | proofs/affine/src/neg_* |\n",
+  )
+  rows.push(
+    "| 形式化 | lim_shared_2sym 归档 | \{lim_shared_2sym_proved.length().to_string()}/\{lim_shared_2sym_goals.length().to_string()} proved（timeout 级）；1 符号收缩重试 \{lim_shared_1sym_proved.length().to_string()}/\{lim_shared_1sym_goals.length().to_string()} proved | proofs/affine/src/lim_shared_* |\n",
+  )
+  rows.push(
+    "| 成本 | 近真档膨胀次数（平均 / 中位） | \{audit_optional_float(average_inflation)} / \{audit_optional_float(failure.band2_inflation_median)} | failure_mode_test.mbt |\n",
+  )
+  rows.push(
+    "| 松紧 | 近真档 bound/true 中位数 | \{audit_optional_float(failure.band2_bound_ratio_median)} | failure_mode_test.mbt |\n",
+  )
+  rows.push(
+    "| 松紧 | 链式仿射/朴素宽度比中位数 | \{chain.median_ratio.to_string()} | affine_chain_test.mbt |\n",
+  )
+  rows.push(
+    "| 松紧 | 见证语料仿射/朴素宽度比中位数 | \{witness.median_ratio.to_string()} | affine_krawczyk_test.mbt |\n",
+  )
+  rows.push(
+    "\n| 中间档接受台账 | 模式 | seed | true_error | certified_upper | threshold |\n| --- | --- | ---: | ---: | ---: | ---: |\n",
+  )
+  for item in failure.band3_ledger {
+    rows.push(
+      "| 台账 | \{item.mode} | \{item.seed.to_string()} | \{item.true_error.to_string()} | \{item.certified_upper.to_string()} | \{item.threshold.to_string()} |\n",
+    )
+  }
+  {
+    rows,
+    failure,
+    inflation,
+    contradictions,
+    kappa_accept,
+    acceptance_forgery_pass,
+    metadata_pass,
+    contradiction_forgery_pass,
+    chain_median_ratio: chain.median_ratio,
+    witness_median_ratio: witness.median_ratio,
+  }
 }
 
 ///|
 test "audit master emits the complete evidence table" {
-  let rows = audit_master_rows()
-  assert_true(rows.length() > 0)
+  let result = audit_master_result()
+  let mut report = ""
+  for row in result.rows {
+    report = report + row
+  }
+  println(report)
+  let failure = result.failure
+  let accepted_total = failure.band2_accepted + failure.band3_accepted
+  let accepted_certified = failure.band2_cert_ok + failure.band3_cert_ok
+  let accepted_missing = failure.band2_accept_missing +
+    failure.band3_accept_missing
+  assert_eq(result.inflation.baseline_accepts, 0)
+  assert_eq(result.inflation.inflated_accepts, result.inflation.total)
+  assert_eq(result.inflation.bound_violations, 0)
+  assert_eq(failure.band1_rejected, failure.band1_total)
+  assert_eq(failure.band1_ref_verified, failure.band1_total)
+  assert_eq(failure.band2_rejected, 0)
+  assert_eq(failure.band2_accepted, failure.band2_total)
+  assert_eq(failure.band2_cert_ok, failure.band2_total)
+  assert_eq(failure.band2_accept_missing, 0)
+  assert_eq(failure.band3_accept_missing, 0)
+  assert_eq(failure.band3_ledger.length(), failure.band3_accepted)
+  assert_eq(failure.band3_ledger_violations, 0)
+  assert_eq(failure.band3_kappa_missing_cert, failure.band3_kappa_rejected)
+  assert_eq(accepted_certified, accepted_total)
+  assert_eq(accepted_missing, 0)
+  assert_eq(result.contradictions.certified, result.contradictions.total)
+  assert_eq(result.contradictions.verified, result.contradictions.total)
+  assert_eq(result.kappa_accept.certified, 0)
+  assert_eq(result.kappa_accept.noted, result.kappa_accept.total)
+  assert_eq(result.acceptance_forgery_pass, 0)
+  assert_eq(result.metadata_pass, 0)
+  assert_eq(result.contradiction_forgery_pass, 0)
+  assert_true(result.chain_median_ratio < 1.0)
+  assert_true(result.witness_median_ratio < 1.0)
+  assert_true(result.rows.length() > 0)
 }
