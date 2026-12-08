@@ -1,0 +1,50 @@
+fn abs_i32(x : Int32) -> Int32 {
+  if x < 0 {
+    -x
+  } else {
+    x
+  }
+}
+
+lemma mul_enclosure_2sym(
+  a0 : Int32,
+  a1 : Int32,
+  a2 : Int32,
+  b0 : Int32,
+  b1 : Int32,
+  b2 : Int32,
+  x : Int32,
+  y : Int32,
+) where {
+  proof_require: a0 - (abs_i32(a1) + abs_i32(a2)) <= x,
+  proof_require: x <= a0 + (abs_i32(a1) + abs_i32(a2)),
+  proof_require: b0 - (abs_i32(b1) + abs_i32(b2)) <= y,
+  proof_require: y <= b0 + (abs_i32(b1) + abs_i32(b2)),
+  proof_ensure:
+    a0 * b0 -
+    (
+      abs_i32(a0 * b1) +
+      abs_i32(a0 * b2) +
+      abs_i32(a1 * b0) +
+      abs_i32(a2 * b0) +
+      abs_i32(a1 * b1) +
+      abs_i32(a1 * b2) +
+      abs_i32(a2 * b1) +
+      abs_i32(a2 * b2)
+    ) <=
+    x * y,
+  proof_ensure:
+    x * y <=
+    a0 * b0 +
+    (
+      abs_i32(a0 * b1) +
+      abs_i32(a0 * b2) +
+      abs_i32(a1 * b0) +
+      abs_i32(a2 * b0) +
+      abs_i32(a1 * b1) +
+      abs_i32(a1 * b2) +
+      abs_i32(a2 * b1) +
+      abs_i32(a2 * b2)
+    ),
+} {
+}
