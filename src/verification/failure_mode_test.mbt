@@ -180,6 +180,7 @@ fn fm_round_digits(value : Float, digits : Int32) -> Float {
   let scale : Float = match digits {
     0 => 1.0
     4 => 1.0e4
+    7 => 1.0e7
     8 => 1.0e8
     _ => 1.0
   }
@@ -280,7 +281,7 @@ fn fm_make_case(mode : FmMode, band : FmBand, seed : Int32) -> FmCase {
       let rhs = fm_matvec(matrix, exact)
       let digits = match band {
         Obvious => 0
-        Near => 8
+        Near => 7
         Middle => 4
       }
       let candidate : Array[Float] = [
@@ -294,7 +295,7 @@ fn fm_make_case(mode : FmMode, band : FmBand, seed : Int32) -> FmCase {
       let rhs = fm_matvec(matrix, exact)
       let offset : Float = match band {
         Obvious => 0.1
-        Near => 1.0e-8
+        Near => 5.0e-8
         Middle => 1.0e-5
       }
       let candidate : Array[Float] = [
@@ -308,7 +309,7 @@ fn fm_make_case(mode : FmMode, band : FmBand, seed : Int32) -> FmCase {
       let rhs = fm_matvec(matrix, exact)
       let delta : Float = match band {
         Obvious => 0.07
-        Near => 1.0e-5
+        Near => 5.0e-4
         Middle => 3.0e-3
       }
       let quantized_inverse = fm_inverse2(fm_quantize_matrix(matrix, delta))
@@ -340,7 +341,14 @@ fn fm_gate_report(
 ) -> @verification.CredibilityReport {
   match gate {
     Empty => fm_empty_report(case.matrix)
-    Real => fm_empty_report(case.matrix)
+    Real =>
+      @verification.verify_solution_with_credibility(
+        case.matrix,
+        case.rhs,
+        case.candidate,
+        inverse_approx=case.inverse,
+        tolerance=fm_tolerance,
+      )
   }
 }
 
@@ -480,6 +488,18 @@ fn fm_run_corpus(gate : FmGate, label : String) -> FmSummary {
   let mut band2_accept_missing : Int32 = 0
   let mut band2_backend_forgery_pass : Int32 = 0
   let mut band2_inflation_forgery_pass : Int32 = 0
+  let mut band3_total : Int32 = 0
+  let mut band3_rejected : Int32 = 0
+  let mut band3_accepted : Int32 = 0
+  let mut band3_notver : Int32 = 0
+  let mut band1_inflation_sum : Int32 = 0
+  let mut band1_inflation_count : Int32 = 0
+  let mut band2_inflation_sum : Int32 = 0
+  let mut band2_inflation_count : Int32 = 0
+  let mut band3_inflation_sum : Int32 = 0
+  let mut band3_inflation_count : Int32 = 0
+  let band2_ratios : Array[Float] = []
+  let band3_ratios : Array[Float] = []
   let band1_misses : Array[String] = []
   let band2_false_kills : Array[String] = []
   for mode in modes {
@@ -609,6 +629,8 @@ fn fm_run_corpus(gate : FmGate, label : String) -> FmSummary {
           band1_total = band1_total + 10
           band1_rejected = band1_rejected + rejected
           band1_ref_verified = band1_ref_verified + ref_verified
+          band1_inflation_sum = band1_inflation_sum + inflation_sum
+          band1_inflation_count = band1_inflation_count + inflation_count
         }
         Near => {
           band2_total = band2_total + 10
@@ -621,11 +643,50 @@ fn fm_run_corpus(gate : FmGate, label : String) -> FmSummary {
             backend_forgery_pass
           band2_inflation_forgery_pass = band2_inflation_forgery_pass +
             inflation_forgery_pass
+          band2_inflation_sum = band2_inflation_sum + inflation_sum
+          band2_inflation_count = band2_inflation_count + inflation_count
+          for ratio in ratios {
+            band2_ratios.push(ratio)
+          }
         }
-        Middle => ()
+        Middle => {
+          band3_total = band3_total + 10
+          band3_rejected = band3_rejected + rejected
+          band3_accepted = band3_accepted + accepted
+          band3_notver = band3_notver + notver
+          band3_inflation_sum = band3_inflation_sum + inflation_sum
+          band3_inflation_count = band3_inflation_count + inflation_count
+          for ratio in ratios {
+            band3_ratios.push(ratio)
+          }
+        }
       }
     }
   }
+  let band1_average = if band1_inflation_count == 0 {
+    "n/a"
+  } else {
+    (Float::from_int(band1_inflation_sum) / Float::from_int(band1_inflation_count)).to_string()
+  }
+  let band2_average = if band2_inflation_count == 0 {
+    "n/a"
+  } else {
+    (Float::from_int(band2_inflation_sum) / Float::from_int(band2_inflation_count)).to_string()
+  }
+  let band3_average = if band3_inflation_count == 0 {
+    "n/a"
+  } else {
+    (Float::from_int(band3_inflation_sum) / Float::from_int(band3_inflation_count)).to_string()
+  }
+  println(
+    "failure-mode-band|\{label}|band=obvious|total=\{band1_total.to_string()}|rejected=\{band1_rejected.to_string()}|accepted=0|notver=0|avg_inflation=\{band1_average}|bound_ratio_median=n/a",
+  )
+  println(
+    "failure-mode-band|\{label}|band=near|total=\{band2_total.to_string()}|rejected=\{band2_rejected.to_string()}|accepted=\{band2_accepted.to_string()}|notver=\{band2_notver.to_string()}|avg_inflation=\{band2_average}|bound_ratio_median=\{fm_float_optional(fm_median(band2_ratios))}",
+  )
+  println(
+    "failure-mode-band|\{label}|band=middle|total=\{band3_total.to_string()}|rejected=\{band3_rejected.to_string()}|accepted=\{band3_accepted.to_string()}|notver=\{band3_notver.to_string()}|avg_inflation=\{band3_average}|bound_ratio_median=\{fm_float_optional(fm_median(band3_ratios))}",
+  )
   {
     band1_total,
     band1_rejected,
@@ -659,8 +720,14 @@ test "failure mode verdict gate corpus" {
   println(
     "failure-mode-summary|engine|band1_total=\{summary.band1_total.to_string()}|band1_rejected=\{summary.band1_rejected.to_string()}|band1_ref_verified=\{summary.band1_ref_verified.to_string()}|band2_total=\{summary.band2_total.to_string()}|band2_rejected=\{summary.band2_rejected.to_string()}|band2_accepted=\{summary.band2_accepted.to_string()}|band2_notver=\{summary.band2_notver.to_string()}|band2_cert_ok=\{summary.band2_cert_ok.to_string()}|band2_accept_missing=\{summary.band2_accept_missing.to_string()}|backend_forgery_pass=\{summary.band2_backend_forgery_pass.to_string()}|inflation_forgery_pass=\{summary.band2_inflation_forgery_pass.to_string()}",
   )
-  println("band1-misses=\{summary.band1_misses}")
-  println("band2-false-kills=\{summary.band2_false_kills}")
+  println("band1-misses-count=\{summary.band1_misses.length().to_string()}")
+  for item in summary.band1_misses {
+    println("band1-miss|\{item}")
+  }
+  println("band2-false-kills-count=\{summary.band2_false_kills.length().to_string()}")
+  for item in summary.band2_false_kills {
+    println("band2-false-kill|\{item}")
+  }
   assert_eq(summary.band1_total, 70)
   assert_eq(summary.band1_rejected, summary.band1_total)
   assert_eq(summary.band1_ref_verified, summary.band1_total)
