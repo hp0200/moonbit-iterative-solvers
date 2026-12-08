@@ -1,0 +1,28 @@
+lemma mul_box_radius(
+  ca : Int32,
+  ra : Int32,
+  cb : Int32,
+  rb : Int32,
+  ha : Int32,
+  hb : Int32,
+  r : Int32,
+  x : Int32,
+  y : Int32,
+) where {
+  proof_require: 0 <= ra,
+  proof_require: 0 <= rb,
+  proof_require: 0 <= ha,
+  proof_require: 0 <= hb,
+  proof_require: r == ha * rb + hb * ra + ra * rb,
+  proof_require: ca - ra <= x,
+  proof_require: x <= ca + ra,
+  proof_require: cb - rb <= y,
+  proof_require: y <= cb + rb,
+  proof_require: -ha <= ca,
+  proof_require: ca <= ha,
+  proof_require: -hb <= cb,
+  proof_require: cb <= hb,
+  proof_ensure: ca * cb - r <= x * y,
+  proof_ensure: x * y <= ca * cb + r,
+} {
+}
