@@ -192,7 +192,7 @@ fn cert_test_shift_candidate(
   for i = 0; i < base.candidate.length(); i = i + 1 {
     candidate[i] = base.candidate[i]
   }
-  candidate[0] = candidate[0] + 1.0e-9
+  candidate[0] = candidate[0] + 1.0e-6
   @verification.CredibilityCertificate::Acceptance(
     @verification.AcceptanceCertificate::new(
       base.matrix,
