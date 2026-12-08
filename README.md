@@ -125,8 +125,10 @@ panic。第一阶段最多 50 次迭代，第二阶段最多 200 次；任一阶
 严格按以下顺序判定：
 
 1. 输入校验后，先计算与 κ、初始盒均无关的候选误差下界
-   `d_lower = next_down(r_lower / ||A||_inf_upper)`。若 `d_lower` 大于阈值，立即返回
-   `Rejected`，任何区间或 Neumann 路径都不能绕过。
+   `d_lower = next_down(r_lower / ||A||_inf_upper)`。其中 `r_lower` 来自逐行
+   `[b_i,b_i] - sum_j [a_ij,a_ij][x_j,x_j]` 的向外舍入区间残差，而不是浮点近似。
+   证书可用且 `d_lower` 大于阈值时立即返回 `Rejected`，任何区间或 Neumann 路径都不能
+   绕过；区间残差溢出、无效或含 NaN 时跳过该门并继续后续严格路径，不得 panic。
 2. 若提供 `initial_box` 且候选解 `x` 位于框内，运行 Krawczyk 区间 Newton：
    - `ProvenBounded(B)`：从认证框端点计算候选特定的绝对无穷范数上界
      `U = max_j max(|x_j - B.lower_j|, |x_j - B.upper_j|)`。`U` 有限且不超过阈值时返回
@@ -188,6 +190,8 @@ Neumann 上界要求 `||I - A R||_inf < 1`；近似逆质量差时该条件不�
 - Neumann 上界要求 `||I - A R||_inf < 1`；收缩条件失败时返回不可验证
 - 区间 Newton 的入口需要包含候选解的初始框；无收缩或区间膨胀时返回不可验证。
   最终认证框不要求包含候选，接受由候选到认证框端点的误差证书决定
+- 区间残差证书在乘法溢出、无效区间或非有限值时不可用；此时前置否决门保守跳过。
+  `residual_norm` 只是诊断展示，不是否决门使用的严格证书
 - 谱密集矩阵（λ_{n−1}/λ_n ≈ 1）反幂迭代收敛慢，但该估计只用于诊断
 - Gershgorin 上界要求严格对角占优（min(a_ii − R_i) > 0），否则 κ̂_G 判为
   无意义并返回 None
@@ -457,6 +461,7 @@ moon test --target js
 - 扩展 `ConditionEstimate`，增加多起点收敛、移位、最终残差与离散度诊断字段。
 - 新增 `verify_solution_with_credibility` / `CredibilityReport`，提供三态矛盾判定结论与严格验证方法字段。
 - 新增候选感知的 Krawczyk 包围接受证书与 `CandidateEnclosure` 方法标签；认证框窄本身不再足以接受。
+- 将前置免 κ 否决门的浮点残差升级为向外舍入的区间残差下界证书；证书不可用时保守跳过。
 - 重写矛盾判定优先级：区间 Newton 或 Neumann 严格上界支撑 `NoContradictionFound`，幂迭代下界不参与判定。
 - 为最小特征值反幂迭代加入两阶段自适应移位，并对超过 `1.0e8` 的移位条件数标记未收敛。
 - 保留 `verify_solution`、`VerificationReport` 与既有求解器 API 不变。
