@@ -9,6 +9,8 @@ pub(all) enum VerificationResult {
 ///|
 priv struct IntervalNewtonOutcome {
   result : VerificationResult
+  /// For `ProvenBounded`, the strict-inclusion pre-image. For
+  /// `ProvenContradiction`, the box `X` whose naive image is disjoint.
   proof_box : IntervalVector?
 }
 
@@ -961,7 +963,10 @@ fn interval_newton_with_proof(
     }
     let next = match intersect_interval_vectors(current, image) {
       Ok(None) =>
-        return { result: ProvenContradiction, proof_box: Option::None, }
+        return {
+          result: ProvenContradiction,
+          proof_box: Option::Some(current),
+        }
       Ok(Some(value)) => value
       Err(_) => return { result: NotVerifiable, proof_box: Option::None, }
     }
