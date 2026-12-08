@@ -132,8 +132,7 @@ fn fm_matrix(
 
 ///|
 fn fm_inverse2(matrix : Array[Array[Float]]) -> Array[Array[Float]] {
-  let determinant = matrix[0][0] * matrix[1][1] -
-    matrix[0][1] * matrix[1][0]
+  let determinant = matrix[0][0] * matrix[1][1] - matrix[0][1] * matrix[1][0]
   [
     [matrix[1][1] / determinant, -(matrix[0][1] / determinant)],
     [-(matrix[1][0] / determinant), matrix[0][0] / determinant],
@@ -154,13 +153,8 @@ fn fm_matvec(matrix : Array[Array[Float]], x : Array[Float]) -> Array[Float] {
 }
 
 ///|
-fn fm_transpose_inverse(
-  inverse : Array[Array[Float]],
-) -> Array[Array[Float]] {
-  [
-    [inverse[0][0], inverse[1][0]],
-    [inverse[0][1], inverse[1][1]],
-  ]
+fn fm_transpose_inverse(inverse : Array[Array[Float]]) -> Array[Array[Float]] {
+  [[inverse[0][0], inverse[1][0]], [inverse[0][1], inverse[1][1]]]
 }
 
 ///|
@@ -241,7 +235,7 @@ fn fm_make_case(mode : FmMode, band : FmBand, seed : Int32) -> FmCase {
         Middle => 1.05
       }
       let candidate : Array[Float] = [exact[0] * factor, exact[1] * factor]
-      { matrix, rhs, candidate, exact, inverse }
+      { matrix, rhs, candidate, exact, inverse, }
     }
     SignFlip => {
       let exact : Array[Float] = match band {
@@ -257,13 +251,13 @@ fn fm_make_case(mode : FmMode, band : FmBand, seed : Int32) -> FmCase {
         Middle => 1
       }
       candidate[index] = -candidate[index]
-      { matrix, rhs, candidate, exact, inverse }
+      { matrix, rhs, candidate, exact, inverse, }
     }
     Transpose => {
       let exact : Array[Float] = [scale, scale * 0.7]
       let rhs = fm_matvec(matrix, exact)
       let candidate = fm_matvec(fm_transpose_inverse(inverse), rhs)
-      { matrix, rhs, candidate, exact, inverse }
+      { matrix, rhs, candidate, exact, inverse, }
     }
     RhsPermutation => {
       let original_rhs : Array[Float] = match band {
@@ -274,7 +268,7 @@ fn fm_make_case(mode : FmMode, band : FmBand, seed : Int32) -> FmCase {
       let exact = fm_matvec(inverse, original_rhs)
       let permuted : Array[Float] = [original_rhs[1], original_rhs[0]]
       let candidate = fm_matvec(inverse, permuted)
-      { matrix, rhs: original_rhs, candidate, exact, inverse }
+      { matrix, rhs: original_rhs, candidate, exact, inverse, }
     }
     Truncation => {
       let exact : Array[Float] = [scale * 1.1729, scale * 0.7283]
@@ -288,7 +282,7 @@ fn fm_make_case(mode : FmMode, band : FmBand, seed : Int32) -> FmCase {
         fm_round_digits(exact[0], digits),
         fm_round_digits(exact[1], digits),
       ]
-      { matrix, rhs, candidate, exact, inverse }
+      { matrix, rhs, candidate, exact, inverse, }
     }
     FakeConvergence => {
       let exact : Array[Float] = [scale, scale * 0.7]
@@ -302,7 +296,7 @@ fn fm_make_case(mode : FmMode, band : FmBand, seed : Int32) -> FmCase {
         exact[0] + offset,
         exact[1] - 0.7 * offset,
       ]
-      { matrix, rhs, candidate, exact, inverse }
+      { matrix, rhs, candidate, exact, inverse, }
     }
     Quantization => {
       let exact : Array[Float] = [scale, scale * 0.7]
@@ -314,13 +308,15 @@ fn fm_make_case(mode : FmMode, band : FmBand, seed : Int32) -> FmCase {
       }
       let quantized_inverse = fm_inverse2(fm_quantize_matrix(matrix, delta))
       let candidate = fm_matvec(quantized_inverse, rhs)
-      { matrix, rhs, candidate, exact, inverse }
+      { matrix, rhs, candidate, exact, inverse, }
     }
   }
 }
 
 ///|
-fn fm_empty_report(matrix : Array[Array[Float]]) -> @verification.CredibilityReport {
+fn fm_empty_report(
+  matrix : Array[Array[Float]],
+) -> @verification.CredibilityReport {
   @verification.CredibilityReport::new(
     @verification.CredibilityVerdict::NotVerifiableFromResidual,
     0.0,
@@ -541,7 +537,9 @@ fn fm_run_corpus(gate : FmGate, label : String) -> FmSummary {
           rejected = rejected + 1
           if band.is_obvious() {
             let verified = match report.certificate {
-              Option::Some(@verification.CredibilityCertificate::Refutation(value)) =>
+              Option::Some(
+                @verification.CredibilityCertificate::Refutation(value)
+              ) =>
                 @verification.verify_certificate(
                   @verification.CredibilityCertificate::Refutation(value),
                   case.matrix,
@@ -572,7 +570,9 @@ fn fm_run_corpus(gate : FmGate, label : String) -> FmSummary {
             Option::None => ()
           }
           match report.certificate {
-            Option::Some(@verification.CredibilityCertificate::Acceptance(value)) => {
+            Option::Some(
+              @verification.CredibilityCertificate::Acceptance(value)
+            ) => {
               let roundtrip = @verification.verify_certificate(
                 @verification.CredibilityCertificate::Acceptance(value),
                 case.matrix,
@@ -666,17 +666,20 @@ fn fm_run_corpus(gate : FmGate, label : String) -> FmSummary {
   let band1_average = if band1_inflation_count == 0 {
     "n/a"
   } else {
-    (Float::from_int(band1_inflation_sum) / Float::from_int(band1_inflation_count)).to_string()
+    (Float::from_int(band1_inflation_sum) /
+    Float::from_int(band1_inflation_count)).to_string()
   }
   let band2_average = if band2_inflation_count == 0 {
     "n/a"
   } else {
-    (Float::from_int(band2_inflation_sum) / Float::from_int(band2_inflation_count)).to_string()
+    (Float::from_int(band2_inflation_sum) /
+    Float::from_int(band2_inflation_count)).to_string()
   }
   let band3_average = if band3_inflation_count == 0 {
     "n/a"
   } else {
-    (Float::from_int(band3_inflation_sum) / Float::from_int(band3_inflation_count)).to_string()
+    (Float::from_int(band3_inflation_sum) /
+    Float::from_int(band3_inflation_count)).to_string()
   }
   println(
     "failure-mode-band|\{label}|band=obvious|total=\{band1_total.to_string()}|rejected=\{band1_rejected.to_string()}|accepted=0|notver=0|avg_inflation=\{band1_average}|bound_ratio_median=n/a",
@@ -724,7 +727,9 @@ test "failure mode verdict gate corpus" {
   for item in summary.band1_misses {
     println("band1-miss|\{item}")
   }
-  println("band2-false-kills-count=\{summary.band2_false_kills.length().to_string()}")
+  println(
+    "band2-false-kills-count=\{summary.band2_false_kills.length().to_string()}",
+  )
   for item in summary.band2_false_kills {
     println("band2-false-kill|\{item}")
   }
