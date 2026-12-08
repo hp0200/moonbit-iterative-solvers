@@ -85,7 +85,9 @@ pub fn CredibilityVerdict::is_not_verifiable(self : CredibilityVerdict) -> Bool 
 /// bounded Krawczyk box supports acceptance through the candidate-aware
 /// enclosure predicate. The latter is the outward-rounded maximum distance
 /// from the candidate to either endpoint of the certified box in each
-/// component.
+/// component. `certificate` carries a self-contained terminal certificate when
+/// the verdict is backed by the certificate-enabled acceptance or lower-bound
+/// rejection path; `NotVerifiableFromResidual` never carries one.
 pub struct CredibilityReport {
   verdict : CredibilityVerdict
   residual_norm : Float
@@ -98,6 +100,7 @@ pub struct CredibilityReport {
   interval_radius : Float?
   candidate_distance_upper : Float?
   candidate_error_upper : Float?
+  certificate : CredibilityCertificate?
 }
 
 ///|
@@ -113,6 +116,7 @@ pub fn CredibilityReport::new(
   interval_radius : Float?,
   candidate_distance_upper? : Float,
   candidate_error_upper? : Float,
+  certificate? : CredibilityCertificate,
 ) -> CredibilityReport {
   {
     verdict,
@@ -126,6 +130,7 @@ pub fn CredibilityReport::new(
     interval_radius,
     candidate_distance_upper,
     candidate_error_upper,
+    certificate,
   }
 }
 
@@ -551,6 +556,7 @@ priv struct InflationOutcome {
   result : VerificationResult
   iterations : Int32
   stop_reason : String
+  proof_box : IntervalVector?
 }
 
 ///|
@@ -651,6 +657,7 @@ fn verify_by_inflation(
         result: NotVerifiable,
         iterations: 0,
         stop_reason: "input_error",
+        proof_box: Option::None,
       }
   }
   let b_intervals = point_interval_vector(b)
@@ -666,6 +673,7 @@ fn verify_by_inflation(
         result: NotVerifiable,
         iterations: 0,
         stop_reason: "initial_box_error",
+        proof_box: Option::None,
       }
   }
   for iteration = 0; iteration < inflation_kmax; iteration = iteration + 1 {
@@ -679,6 +687,7 @@ fn verify_by_inflation(
           result: NotVerifiable,
           iterations: iteration + 1,
           stop_reason: "operator_error",
+          proof_box: Option::None,
         }
     }
     if vector_is_strictly_inside(image, current) {
@@ -688,18 +697,21 @@ fn verify_by_inflation(
             result: ProvenBounded(certified),
             iterations: iteration + 1,
             stop_reason: "strict_inclusion",
+            proof_box: Option::Some(current),
           }
         Ok(Option::None) =>
           return {
             result: NotVerifiable,
             iterations: iteration + 1,
             stop_reason: "empty_intersection",
+            proof_box: Option::None,
           }
         Err(_) =>
           return {
             result: NotVerifiable,
             iterations: iteration + 1,
             stop_reason: "intersection_error",
+            proof_box: Option::None,
           }
       }
     }
@@ -709,6 +721,7 @@ fn verify_by_inflation(
         result: NotVerifiable,
         iterations: iteration + 1,
         stop_reason: "Rmax",
+        proof_box: Option::None,
       }
     }
     current = match expanded {
@@ -718,10 +731,16 @@ fn verify_by_inflation(
           result: NotVerifiable,
           iterations: iteration + 1,
           stop_reason: "expansion_error",
+          proof_box: Option::None,
         }
     }
   }
-  { result: NotVerifiable, iterations: inflation_kmax, stop_reason: "kmax", }
+  {
+    result: NotVerifiable,
+    iterations: inflation_kmax,
+    stop_reason: "kmax",
+    proof_box: Option::None,
+  }
 }
 
 ///|
@@ -740,6 +759,123 @@ fn inflation_fallback_report(
     base.kappa_upper,
     base.interval_radius,
   )
+}
+
+///|
+fn certificate_backend_of(backend : KrawczykBackend) -> CertificateBackend {
+  match backend {
+    Affine => CertificateBackend::Affine
+    Naive => CertificateBackend::Naive
+  }
+}
+
+///|
+fn issue_acceptance_certificate(
+  matrix : Array[Array[Float]],
+  b : Array[Float],
+  x : Array[Float],
+  inverse_approx : Array[Array[Float]],
+  proof_box : IntervalVector?,
+  threshold : Float,
+  backend : KrawczykBackend,
+) -> CredibilityCertificate? {
+  let start = match proof_box {
+    Option::Some(value) => value
+    Option::None => return Option::None
+  }
+  let matrix_intervals = match real_matrix_as_intervals(matrix) {
+    Ok(value) => value
+    Err(_) => return Option::None
+  }
+  let b_intervals = point_interval_vector(b)
+  let naive = interval_newton_with_proof(
+    matrix_intervals,
+    b_intervals,
+    inverse_approx,
+    start,
+    50,
+    threshold,
+    Naive,
+  )
+  let certified = match naive.result {
+    ProvenBounded(value) => value
+    ProvenContradiction | NotVerifiable => return Option::None
+  }
+  let proof = match naive.proof_box {
+    Option::Some(value) => value
+    Option::None => return Option::None
+  }
+  let certificate = AcceptanceCertificate::issue(
+    matrix,
+    b,
+    x,
+    inverse_approx,
+    proof,
+    threshold,
+    certificate_backend_of(backend),
+    certified_box=certified,
+  )
+  let wrapped = CredibilityCertificate::Acceptance(certificate)
+  if verify_certificate(wrapped, matrix, b, x) {
+    Option::Some(wrapped)
+  } else {
+    Option::None
+  }
+}
+
+///|
+fn issue_refutation_certificate(
+  matrix : Array[Array[Float]],
+  b : Array[Float],
+  x : Array[Float],
+  threshold : Float,
+) -> CredibilityCertificate? {
+  match RefutationCertificate::issue(matrix, b, x, threshold) {
+    Option::Some(value) =>
+      Option::Some(CredibilityCertificate::Refutation(value))
+    Option::None => Option::None
+  }
+}
+
+///|
+fn attach_certificate(
+  report : CredibilityReport,
+  certificate : CredibilityCertificate?,
+) -> CredibilityReport {
+  match certificate {
+    Option::None => report
+    Option::Some(value) =>
+      match (report.candidate_distance_upper, report.candidate_error_upper) {
+        (Some(distance), Some(combined)) =>
+          CredibilityReport::new(
+            report.verdict,
+            report.residual_norm,
+            report.relative_residual,
+            report.condition_estimate,
+            report.error_upper_bound,
+            report.reason,
+            report.used_method,
+            report.kappa_upper,
+            report.interval_radius,
+            candidate_distance_upper=distance,
+            candidate_error_upper=combined,
+            certificate=value,
+          )
+        _ =>
+          CredibilityReport::new(
+            report.verdict,
+            report.residual_norm,
+            report.relative_residual,
+            report.condition_estimate,
+            report.error_upper_bound,
+            report.reason,
+            report.used_method,
+            report.kappa_upper,
+            report.interval_radius,
+            certificate=value,
+          )
+      }
+  }
 }
 
 ///|
@@ -835,7 +971,7 @@ pub fn verify_solution_with_credibility(
               Option::None => "unavailable"
             }
             let norm_upper = norm_upper_inf(matrix)
-            return CredibilityReport::new(
+            let rejection = CredibilityReport::new(
               Rejected,
               report.residual_norm,
               report.relative_error,
@@ -845,6 +981,10 @@ pub fn verify_solution_with_credibility(
               VerificationMethod::None,
               Option::None,
               Option::None,
+            )
+            return attach_certificate(
+              rejection,
+              issue_refutation_certificate(matrix, b, x, threshold),
             )
           }
         Option::None => ()
@@ -887,16 +1027,11 @@ pub fn verify_solution_with_credibility(
               )
           }
           let b_intervals = point_interval_vector(b)
-          match
-            interval_newton(
-              matrix_intervals,
-              b_intervals,
-              approximate_inverse,
-              box,
-              max_iter,
-              threshold,
-              krawczyk_backend=backend,
-            ) {
+          let newton = interval_newton_with_proof(
+            matrix_intervals, b_intervals, approximate_inverse, box, max_iter, threshold,
+            backend,
+          )
+          match newton.result {
             ProvenBounded(certified) => {
               let radius = match certified.norm_inf() {
                 Ok(value) => value
@@ -912,7 +1047,7 @@ pub fn verify_solution_with_credibility(
               if is_finite(radius) &&
                 is_finite(combined_error_upper) &&
                 combined_error_upper <= threshold {
-                CredibilityReport::new(
+                let acceptance = CredibilityReport::new(
                   NoContradictionFound,
                   report.residual_norm,
                   report.relative_error,
@@ -924,6 +1059,18 @@ pub fn verify_solution_with_credibility(
                   stored_radius,
                   candidate_distance_upper=distance,
                   candidate_error_upper=combined_error_upper,
+                )
+                attach_certificate(
+                  acceptance,
+                  issue_acceptance_certificate(
+                    matrix,
+                    b,
+                    x,
+                    approximate_inverse,
+                    newton.proof_box,
+                    threshold,
+                    backend,
+                  ),
                 )
               } else {
                 strict_kappa_report(
@@ -999,7 +1146,7 @@ pub fn verify_solution_with_credibility(
               if is_finite(radius) &&
                 is_finite(combined_error_upper) &&
                 combined_error_upper <= threshold {
-                CredibilityReport::new(
+                let acceptance = CredibilityReport::new(
                   NoContradictionFound,
                   report.residual_norm,
                   report.relative_error,
@@ -1011,6 +1158,18 @@ pub fn verify_solution_with_credibility(
                   stored_radius,
                   candidate_distance_upper=distance,
                   candidate_error_upper=combined_error_upper,
+                )
+                attach_certificate(
+                  acceptance,
+                  issue_acceptance_certificate(
+                    matrix,
+                    b,
+                    x,
+                    approximate_inverse,
+                    inflation.proof_box,
+                    threshold,
+                    backend,
+                  ),
                 )
               } else {
                 inflation_fallback_report(strict_report, inflation)
