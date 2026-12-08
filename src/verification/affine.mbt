@@ -293,6 +293,11 @@ fn af_clip_mul_result(
 /// applied: it would widen a zero-center form and lose the shared-symbol gain.
 ///
 /// The new symbol index must not overwrite an existing aligned coefficient.
+///
+/// Inductive invariant: if each input interval contains its true value, then
+/// `concrete()` of the returned form contains the true product. The optional
+/// clipping step intersects only with the naive interval product, which is an
+/// already-proven superset; intersection with a non-superset is forbidden.
 pub fn AffineForm::mul(
   self : AffineForm,
   other : AffineForm,
