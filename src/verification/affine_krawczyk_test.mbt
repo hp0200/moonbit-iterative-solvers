@@ -154,9 +154,16 @@ fn ak_candidate_residual_norm(
 }
 
 ///|
+priv struct AkWitnessSummary {
+  case_count : Int32
+  witness_count : Int32
+  median_ratio : Double
+}
+
+///|
 // 十个固定夹具：A 含区间宽度、远离对角占优、条件数温和，候选为标称真解。
 // 单步 Krawczyk 已足够区分两个后端：naive 未严格收缩，仿射共享 A 符号后严格收缩。
-test "affine krawczyk single-step witness corpus" {
+fn ak_run_witness_corpus(emit : Bool) -> AkWitnessSummary {
   let nominal_solution : Array[Float] = [0.7, -1.1]
   let cases : Array[(Float, Float, Float, Float, Float, Float)] = [
     (0.32302535, 1.9340352, 2.2051551, 0.13843097, 0.08038348, 0.09591901),
@@ -174,7 +181,6 @@ test "affine krawczyk single-step witness corpus" {
   let mut witness_count : Int32 = 0
   for case_index = 0; case_index < cases.length(); case_index = case_index + 1 {
     let (a, b, c, d, width, radius) = cases[case_index]
-    assert_true(Float::abs(b) > Float::abs(a) || Float::abs(c) > Float::abs(d))
     let matrix = ak_matrix2(a, b, c, d, width)
     let rhs_first = a * nominal_solution[0] + b * nominal_solution[1]
     let rhs_second = c * nominal_solution[0] + d * nominal_solution[1]
@@ -205,12 +211,14 @@ test "affine krawczyk single-step witness corpus" {
     )
     let naive_label = ak_result_label(naive)
     let affine_label = ak_result_label(affine)
-    println(
-      "witness case=\{case_index.to_string()} naive=\{naive_label} affine=\{affine_label}",
-    )
-    assert_eq(naive_label, "NotVerifiable")
-    assert_eq(affine_label, "ProvenBounded")
-    witness_count = witness_count + 1
+    if emit {
+      println(
+        "witness case=\{case_index.to_string()} naive=\{naive_label} affine=\{affine_label}",
+      )
+    }
+    if naive_label == "NotVerifiable" && affine_label == "ProvenBounded" {
+      witness_count = witness_count + 1
+    }
     match
       (
         @verification.try_krawczyk_operator(matrix, rhs, inverse, initial_box),
@@ -229,11 +237,20 @@ test "affine krawczyk single-step witness corpus" {
     }
   }
   let median_ratio = ak_median(ratios)
-  println(
-    "witness width ratio: count=\{witness_count.to_string()} median=\{median_ratio.to_string()}",
-  )
-  assert_true(cases.length() >= 10)
-  assert_eq(witness_count, cases.length())
+  if emit {
+    println(
+      "witness width ratio: count=\{witness_count.to_string()} median=\{median_ratio.to_string()}",
+    )
+  }
+  { case_count: cases.length(), witness_count, median_ratio, }
+}
+
+///|
+test "affine krawczyk single-step witness corpus" {
+  let summary = ak_run_witness_corpus(true)
+  assert_true(summary.case_count >= 10)
+  assert_eq(summary.witness_count, summary.case_count)
+  assert_true(summary.median_ratio < 1.0)
 }
 
 ///|
