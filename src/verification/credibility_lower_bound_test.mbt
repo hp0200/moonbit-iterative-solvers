@@ -110,6 +110,15 @@ fn lb_shift_first(values : Array[Float], amount : Float) -> Array[Float] {
 }
 
 ///|
+fn lb_zero_inverse(n : Int32) -> Array[Array[Float]] {
+  let result : Array[Array[Float]] = Array::make(n, [])
+  for i = 0; i < n; i = i + 1 {
+    result[i] = Array::make(n, 0.0)
+  }
+  result
+}
+
+///|
 // 固定种子语料：对角占优矩阵保证可逆，候选扰动不超过 1e-9 * ||x*||_inf。
 // 前置误差下界门不得把这些近真解误杀。
 test "candidate lower bound does not reject near-solution corpus" {
@@ -146,6 +155,47 @@ test "candidate lower bound does not reject near-solution corpus" {
   assert_true(corpus_size >= 200)
   assert_eq(checked, corpus_size)
   assert_eq(bound_violations, 0)
+  assert_eq(rejected_count, 0)
+}
+
+///|
+// With a zero inverse, the Neumann path is unavailable. Setting tolerance to
+// the true candidate error isolates the interval residual veto: any rejection
+// proves d_lower > ||x_hat - x*||_inf.
+test "interval lower bound never exceeds true near-solution error" {
+  let seed : Int32 = 20261207
+  let corpus_size : Int32 = 240
+  let mut checked : Int32 = 0
+  let mut rejected_count : Int32 = 0
+  let mut zero_error_count : Int32 = 0
+  for case_index = 0; case_index < corpus_size; case_index = case_index + 1 {
+    let n = 2 + lb_corpus_value(seed, case_index * 5 + 1, 3)
+    let matrix = lb_corpus_matrix(seed, case_index, n)
+    let exact = lb_corpus_solution(seed, case_index, n)
+    let b = lb_matvec(matrix, exact)
+    let candidate = lb_shift_first(exact, lb_norm_inf(exact) * 1.0e-6)
+    let true_error = lb_error_inf(candidate, exact)
+    if true_error == 0.0 {
+      zero_error_count = zero_error_count + 1
+    }
+    let report = @verification.verify_solution_with_credibility(
+      matrix,
+      b,
+      candidate,
+      inverse_approx=lb_zero_inverse(n),
+      tolerance=true_error,
+    )
+    if report.verdict.is_rejected() {
+      rejected_count = rejected_count + 1
+    }
+    checked = checked + 1
+  }
+  println(
+    "interval-lower-bound corpus: checked=\{checked.to_string()} rejected=\{rejected_count.to_string()} zero_error=\{zero_error_count.to_string()}",
+  )
+  assert_true(corpus_size >= 200)
+  assert_eq(checked, corpus_size)
+  assert_eq(zero_error_count, 0)
   assert_eq(rejected_count, 0)
 }
 
@@ -245,4 +295,25 @@ test "interval residual avoids catastrophic cancellation rejection" {
   assert_true(lb_error_inf(candidate, exact) <= 1.0e-9)
   assert_eq(report.verdict.label(), "NotVerifiableFromResidual")
   assert_false(report.verdict.is_rejected())
+}
+
+///|
+// Huge point intervals overflow during multiplication. The residual interval
+// certificate becomes unavailable instead of panicking or fabricating a veto.
+test "interval residual overflow falls back without panic" {
+  let matrix : Array[Array[Float]] = [[3.4028235e38]]
+  let b : Array[Float] = [3.4028235e38]
+  let x : Array[Float] = [1.0]
+  let report = @verification.verify_solution_with_credibility(
+    matrix,
+    b,
+    x,
+    tolerance=1.0e-5,
+  )
+  println(
+    "interval overflow case: verdict=\{report.verdict.label()} method=\{report.used_method.label()}",
+  )
+  assert_eq(report.verdict.label(), "NotVerifiableFromResidual")
+  assert_eq(report.used_method.label(), "None")
+  assert_true(report.reason.contains("Neumann"))
 }
