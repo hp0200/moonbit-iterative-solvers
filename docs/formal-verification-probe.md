@@ -388,3 +388,111 @@ probe/prove-min/probe_negative
 5. 若未来继续推进，建议优先顺序：整数/实数骨架证明 mul 范数单调性 → 明确可信边界 →
    再评估是否需要浮点舍入模型。当前阶段不建议把 `moon prove` 接入生产 CI；先把工具链
    与 solver 版本固定到隔离环境，再决定是否值得承担维护成本。
+
+## 追加：仿射包围整数骨架证明包（2026-12-08）
+
+按上一节的建议，新增了隔离模块 `proofs/affine`。它不使用生产 `Float` 代码，也不被
+根模块导入；`moon prove` 仍不进入生产 CI。工具链为：
+
+```text
+moon 0.1.20261102 (ea07287 2026-11-02)
+moonc v0.10.19+bee578715
+Z3 version 5.5.0 - 64 bit
+```
+
+证明模型固定为 `Int32` 系数与 `FixedArray[Int32]`，固定两个符号维度
+（`a0 + a1*e1 + a2*e2`）。`Int32` 在 proof prelude 中按无界数学整数解释；机器整数溢出
+不在模型内。`why3.conf` 使用 `split_vc` 后调用 Z3 5.5.0；它不参与
+`.github/workflows/ci.yml`。
+
+### 正向 goal 与原文
+
+逐包执行 `moon prove src/<package> --why3-config why3.conf`，原文摘要：
+
+```text
+hp0200/moonbit-iterative-solvers-proof/radius
+  Succeeded: 8 goals proved
+
+hp0200/moonbit-iterative-solvers-proof/add_abs
+  Succeeded: 1 goals proved
+
+hp0200/moonbit-iterative-solvers-proof/add_box
+  Succeeded: 2 goals proved
+
+hp0200/moonbit-iterative-solvers-proof/mul_abs
+  Succeeded: 2 goals proved
+
+hp0200/moonbit-iterative-solvers-proof/mul_box
+  Succeeded: 2 goals proved
+
+hp0200/moonbit-iterative-solvers-proof/mul_direct_2sym
+  Succeeded: 2 goals proved
+```
+
+对应内容：
+
+1. `radius`：`|center| + |c1| + |c2| >= 0`，数组形式要求 `FixedArray[Int32]` 的
+   `length == 3`。
+2. `add_abs`：`|a1+b1| + |a2+b2| <= (|a1|+|a2|) + (|b1|+|b2|)`。
+3. `add_box`：区间/Minkowski 加法基线，输入 `x in ca±ra`、`y in cb±rb`，输出
+   `x+y in (ca+cb)±(ra+rb)`。仿射系数半径不宽于该基线由 `add_abs` 单独证明。
+4. `mul_abs`：显式八项残差 `Σ|a_i*b_j|` 在 `ha=|a0|`、`hb=|b0|`、
+   `ra=|a1|+|a2|`、`rb=|b1|+|b2|` 下等于 `ha*rb + hb*ra + ra*rb`。
+5. `mul_box`：在分解后的残差半径下，`x*y in a0*b0 ± r`。
+6. `mul_direct_2sym`：不经过辅助引理的直接两符号乘积包围，后置条件显式写出八项
+   `Σ|a_i*b_j|` 残差；它是本轮的核心目标。
+
+### 负对照（必须 cannot prove）
+
+每个负对照放在独立包中，避免错误后置被前一条 lemma 当成公理使用。原文摘要：
+
+```text
+hp0200/moonbit-iterative-solvers-proof/neg_radius
+  Failed: 0 goals proved, 1 timeout
+  Failed goals: 1
+
+hp0200/moonbit-iterative-solvers-proof/neg_add_radius
+  Failed: 0 goals proved, 1 timeout
+  Failed goals: 1
+
+hp0200/moonbit-iterative-solvers-proof/neg_add_box
+  Failed: 0 goals proved, 1 timeout
+  Failed goals: 1
+
+hp0200/moonbit-iterative-solvers-proof/neg_mul_box
+  Failed: 0 goals proved, 1 timeout
+  Failed goals: 1
+```
+
+四个失败目标分别是 `bad_radius'vc`、`bad_add_radius'vc`、`bad_add_box'vc`、
+`bad_mul_box'vc`，结果均为 `Timeout`（Why3 报告 `cannot prove postcondition`）。
+这说明证明器没有把故意写错的后置条件一律判真。
+
+### 有界维度限制归档
+
+按任务要求尝试了更强的相关噪声两符号乘积命题：两个仿射形式共享 `e1/e2`，并试图把
+二次残差从独立符号改为同符号展开。该命题在固定两符号维度下 **cannot prove**：
+
+```text
+hp0200/moonbit-iterative-solvers-proof/lim_shared_2sym
+  Failed: 0 goals proved, 2 timeout
+  Failed goals: 2
+```
+
+失败目标为 `mul_shared_2sym'vc` 的两条后置条件，`result: Timeout`。原因是该表述把
+`e1^2`、`e1*e2`、`e2^2` 的二次项与绝对值同时交给当前 Z3 编码；在 30 秒预算内无法
+完成。按允许的收缩重试，降到单符号后同一相关噪声命题可以通过：
+
+```text
+hp0200/moonbit-iterative-solvers-proof/lim_shared_1sym
+  Succeeded: 2 goals proved
+```
+
+这不是对核心目标的弱化：核心目标 `mul_direct_2sym` 使用独立残差符号，已在两符号维度
+证明；`lim_shared_2sym` 是一个额外的、更强的相关噪声版本，失败被如实保留。
+
+### 边界声明
+
+已证明对象为无舍入、有界维度整数骨架；生产 Float/IEEE-754 实现（含
+next_up/next_down）不在证明范围内，由采样包含语料（500 例违例 0）、链式语料
+（200 条违例 0）、伪造语料（放行 0）覆盖；模型与实现对应关系列为后续工作。
