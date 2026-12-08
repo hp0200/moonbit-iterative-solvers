@@ -44,6 +44,41 @@ L(x_hat) <= e(x_hat) <= U(x_hat)
 - 没有候选特定的证书时，相应的上界或下界视为不可用，而不是零或无穷小。
 - 条件数估计、残差大小、迭代次数和区间盒宽度本身都不是误差证书。
 
+### 区间残差下界证书
+
+前置否决门不使用浮点重算的残差作为证书。对每个分量，以点区间
+`[b_i, b_i]` 为起点，用现有区间乘法和减法向外舍入折叠
+
+```text
+R_i = [b_i, b_i] - sum_j ([a_ij, a_ij] * [x_hat_j, x_hat_j])
+```
+
+得到真实残差分量 `r_i = b_i - sum_j a_ij x_hat_j` 的严格包围。若任一步产生
+无效区间、溢出或 NaN，则整个残差证书不可用。
+
+逐分量绝对值下界为
+
+```text
+abs_lower([l_i, u_i]) = 0                  if l_i <= 0 <= u_i
+                      = min(|l_i|, |u_i|)  otherwise
+r_lower = next_down(max_i abs_lower(R_i))
+```
+
+于是 `r_lower <= ||b - A x_hat||_inf`。矩阵行绝对值和上界
+`norm_upper >= ||A||_inf` 后，
+
+```text
+d_lower = next_down(r_lower / norm_upper)
+||x - x_hat||_inf
+    >= ||b - A x_hat||_inf / ||A||_inf
+    >= r_lower / norm_upper
+    >= d_lower
+```
+
+仅当证书可用且 `d_lower > epsilon` 时才返回 `Rejected`。证书不可用时跳过该门并继续
+后续严格路径，不得 panic，也不得用浮点近似残差补位。`verifier.mbt` 的浮点残差保持为
+诊断展示，不参与该证书。
+
 ### Krawczyk 候选包围证书
 
 当 Krawczyk 迭代返回 `ProvenBounded(B)` 时，`B` 是真实解 `x*` 的一个严格区间包围。
@@ -104,8 +139,10 @@ NotVerifiable(x_hat)   <=> not Certified(x_hat) and not Rejected(x_hat)
 因此，“初始盒包含候选”既不是接受条件，也不是拒绝条件；“盒窄”同样不是接受条件。
 判定对象始终是候选 `x_hat`，不是调用方碰巧选择的初始盒。
 
-## 三类严格路径
+## 严格路径
 
+- 区间残差下界证书可产生候选特定的 `L(x_hat)`；证书可用且下界超过 `epsilon` 时，
+  前置门直接返回 `Rejected`。证书不可用时跳过该门，不得用近似值替代。
 - Neumann 级数严格上界可以产生候选特定的 `U(x_hat)`；上界不超过 `epsilon` 时返回
   `Certified`。
 - Neumann 级数严格下界或候选包含于其中的区间矛盾可以产生候选特定的
