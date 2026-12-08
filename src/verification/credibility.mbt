@@ -531,6 +531,218 @@ fn strict_kappa_report(
 }
 
 ///|
+/// Relative half-width used to seed the self-certifying inflation box.
+let inflation_initial_epsilon : Float = 1.0e-10
+
+///|
+/// Multiplicative radius growth applied after a failed strict-containment test.
+let inflation_growth_epsilon : Float = 0.1
+
+///|
+/// Hard upper bound on self-inflation iterations.
+let inflation_kmax : Int32 = 512
+
+///|
+/// Stop expanding once a component radius exceeds this multiple of its scale.
+let inflation_radius_max : Float = 1.0e6
+
+///|
+priv struct InflationOutcome {
+  result : VerificationResult
+  iterations : Int32
+  stop_reason : String
+}
+
+///|
+/// Build the initial self-certification box `x_hat +/- delta0`, where
+/// `delta0_j = inflation_initial_epsilon * max(1, |x_hat_j|)`. Endpoints are
+/// rounded outward so that a sub-ulp delta still produces a non-degenerate
+/// interval instead of collapsing to a point.
+fn inflation_initial_box(x_hat : Array[Float]) -> IntervalVector? {
+  let n = x_hat.length()
+  let values : Array[Interval] = Array::make(n, Interval::new(0.0, 0.0))
+  for i = 0; i < n; i = i + 1 {
+    if !is_finite(x_hat[i]) {
+      return Option::None
+    }
+    let scale = Float::max(1.0, Float::abs(x_hat[i]))
+    let delta = next_up(inflation_initial_epsilon * scale)
+    let lower = next_down(x_hat[i] - delta)
+    let upper = next_up(x_hat[i] + delta)
+    if !is_finite(lower) || !is_finite(upper) || lower > upper {
+      return Option::None
+    }
+    values[i] = Interval::new(lower, upper)
+  }
+  Option::Some(IntervalVector::new(values))
+}
+
+///|
+/// Expand every component around the current midpoint by
+/// `next_up(next_up(r * (1 + epsilon_inf)) + delta0)`. The boolean result is
+/// true when the relative radius exceeds `Rmax`; in that case the caller stops
+/// as `NotVerifiable` rather than expanding without a bound.
+fn inflation_expand_box(
+  box : IntervalVector,
+  delta0 : Array[Float],
+) -> (IntervalVector?, Bool) {
+  let midpoint = match box.midpoint() {
+    Ok(value) => value
+    Err(_) => return (Option::None, false)
+  }
+  let radii = match box.radius() {
+    Ok(value) => value
+    Err(_) => return (Option::None, false)
+  }
+  if midpoint.length() != delta0.length() || radii.length() != delta0.length() {
+    return (Option::None, false)
+  }
+  let factor = next_up(1.0 + inflation_growth_epsilon)
+  let values : Array[Interval] = Array::make(
+    radii.length(),
+    Interval::new(0.0, 0.0),
+  )
+  let mut radius_limit = false
+  for i = 0; i < radii.length(); i = i + 1 {
+    let scaled = next_up(radii[i] * factor)
+    let radius = next_up(scaled + delta0[i])
+    if !is_finite(radius) {
+      return (Option::None, false)
+    }
+    let scale = Float::max(1.0, Float::abs(midpoint[i]))
+    let relative = radius / scale
+    if !is_finite(relative) || relative > inflation_radius_max {
+      radius_limit = true
+    }
+    let lower = next_down(midpoint[i] - radius)
+    let upper = next_up(midpoint[i] + radius)
+    if !is_finite(lower) || !is_finite(upper) || lower > upper {
+      return (Option::None, false)
+    }
+    values[i] = Interval::new(lower, upper)
+  }
+  if radius_limit {
+    (Option::None, true)
+  } else {
+    (Option::Some(IntervalVector::new(values)), false)
+  }
+}
+
+///|
+/// Self-certifying inflation from the candidate alone.
+///
+/// Start with `X0 = x_hat +/- delta0`. In each step compute the configured
+/// Krawczyk image `K(X)`. A strict inclusion `K(X) subset int(X)` proves a
+/// bounded enclosure, and the returned box is the required intersection
+/// `X intersect K(X)`. Otherwise expand around `mid(X)` and retry. This path
+/// never uses a caller-supplied initial box and never turns a local empty
+/// intersection into a rejection: a failed inclusion only causes expansion.
+fn verify_by_inflation(
+  matrix : Array[Array[Float]],
+  b : Array[Float],
+  x_hat : Array[Float],
+  inverse_approx : Array[Array[Float]],
+  backend : KrawczykBackend,
+) -> InflationOutcome {
+  let matrix_intervals = match real_matrix_as_intervals(matrix) {
+    Ok(value) => value
+    Err(_) =>
+      return {
+        result: NotVerifiable,
+        iterations: 0,
+        stop_reason: "input_error",
+      }
+  }
+  let b_intervals = point_interval_vector(b)
+  let delta0 : Array[Float] = Array::make(x_hat.length(), 0.0)
+  for i = 0; i < x_hat.length(); i = i + 1 {
+    let scale = Float::max(1.0, Float::abs(x_hat[i]))
+    delta0[i] = next_up(inflation_initial_epsilon * scale)
+  }
+  let mut current = match inflation_initial_box(x_hat) {
+    Option::Some(value) => value
+    Option::None =>
+      return {
+        result: NotVerifiable,
+        iterations: 0,
+        stop_reason: "initial_box_error",
+      }
+  }
+  for iteration = 0; iteration < inflation_kmax; iteration = iteration + 1 {
+    let image = match
+      try_krawczyk_operator_with_backend(
+        matrix_intervals, b_intervals, inverse_approx, current, backend,
+      ) {
+      Ok(value) => value
+      Err(_) =>
+        return {
+          result: NotVerifiable,
+          iterations: iteration + 1,
+          stop_reason: "operator_error",
+        }
+    }
+    if vector_is_strictly_inside(image, current) {
+      match intersect_interval_vectors(current, image) {
+        Ok(Option::Some(certified)) =>
+          return {
+            result: ProvenBounded(certified),
+            iterations: iteration + 1,
+            stop_reason: "strict_inclusion",
+          }
+        Ok(Option::None) =>
+          return {
+            result: NotVerifiable,
+            iterations: iteration + 1,
+            stop_reason: "empty_intersection",
+          }
+        Err(_) =>
+          return {
+            result: NotVerifiable,
+            iterations: iteration + 1,
+            stop_reason: "intersection_error",
+          }
+      }
+    }
+    let (expanded, radius_limit) = inflation_expand_box(current, delta0)
+    if radius_limit {
+      return {
+        result: NotVerifiable,
+        iterations: iteration + 1,
+        stop_reason: "Rmax",
+      }
+    }
+    current = match expanded {
+      Option::Some(value) => value
+      Option::None =>
+        return {
+          result: NotVerifiable,
+          iterations: iteration + 1,
+          stop_reason: "expansion_error",
+        }
+    }
+  }
+  { result: NotVerifiable, iterations: inflation_kmax, stop_reason: "kmax", }
+}
+
+///|
+fn inflation_fallback_report(
+  base : CredibilityReport,
+  outcome : InflationOutcome,
+) -> CredibilityReport {
+  CredibilityReport::new(
+    base.verdict,
+    base.residual_norm,
+    base.relative_residual,
+    base.condition_estimate,
+    base.error_upper_bound,
+    "\{base.reason} 自认证膨胀未产生可接受的候选包围：inflation_iterations = \{outcome.iterations.to_string()}，kmax = \{inflation_kmax.to_string()}，stop = \{outcome.stop_reason}。",
+    base.used_method,
+    base.kappa_upper,
+    base.interval_radius,
+  )
+}
+
+///|
 /// Verify a candidate solution with strict interval and Neumann paths.
 ///
 /// The state machine is:
@@ -551,6 +763,13 @@ fn strict_kappa_report(
 ///    relative-error lower bound above `threshold` yields `Rejected`; a strict
 ///    upper bound at most `threshold` yields `NoContradictionFound`; otherwise
 ///    the result is `NotVerifiableFromResidual`.
+/// 3. When `initial_box` was omitted and the Neumann path above remains
+///    `NotVerifiableFromResidual`, run self-inflation from `x_hat` alone:
+///    start with `X0 = x_hat +/- delta0` and expand around `mid(X)` until
+///    `K(X) subset int(X)`, a radius limit, or the iteration budget. A bounded
+///    result still must pass the same candidate endpoint certificate before it
+///    can be accepted. This path cannot bypass the step-0 veto and never adds a
+///    new rejection rule.
 ///
 /// The lower and upper error bounds are distinct. A single one-sided scalar
 /// cannot both certify acceptance and reject without losing soundness.
@@ -746,8 +965,8 @@ pub fn verify_solution_with_credibility(
               )
           }
         }
-        Option::None =>
-          strict_kappa_report(
+        Option::None => {
+          let strict_report = strict_kappa_report(
             matrix,
             b,
             x,
@@ -758,6 +977,50 @@ pub fn verify_solution_with_credibility(
             Option::None,
             threshold,
           )
+          if !strict_report.verdict.is_not_verifiable() {
+            return strict_report
+          }
+          let inflation = verify_by_inflation(
+            matrix, b, x, approximate_inverse, backend,
+          )
+          match inflation.result {
+            ProvenBounded(certified) => {
+              let radius = match certified.norm_inf() {
+                Ok(value) => value
+                Err(_) => positive_infinity()
+              }
+              let stored_radius = if is_finite(radius) {
+                Some(radius)
+              } else {
+                Option::None
+              }
+              let distance = distance_to_box_upper(x, certified)
+              let combined_error_upper = enclosure_error_upper(x, certified)
+              if is_finite(radius) &&
+                is_finite(combined_error_upper) &&
+                combined_error_upper <= threshold {
+                CredibilityReport::new(
+                  NoContradictionFound,
+                  report.residual_norm,
+                  report.relative_error,
+                  estimate,
+                  Option::None,
+                  "自认证膨胀区间接受：inflation_iterations = \{inflation.iterations.to_string()}，distance_upper = \{distance.to_string()}，radius = \{radius.to_string()}，combined_error_upper = \{combined_error_upper.to_string()}；combined_error_upper 不超过阈值 \{threshold.to_string()}，未发现矛盾。本结论不构成正确性保证。",
+                  VerificationMethod::CandidateEnclosure,
+                  Option::None,
+                  stored_radius,
+                  candidate_distance_upper=distance,
+                  candidate_error_upper=combined_error_upper,
+                )
+              } else {
+                inflation_fallback_report(strict_report, inflation)
+              }
+            }
+            ProvenContradiction =>
+              inflation_fallback_report(strict_report, inflation)
+            NotVerifiable => inflation_fallback_report(strict_report, inflation)
+          }
+        }
       }
     }
   }
