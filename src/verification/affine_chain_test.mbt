@@ -211,7 +211,17 @@ fn ac_median_ratio(values : Array[Double]) -> Double {
 }
 
 ///|
-test "affine chains contain sampled truths" {
+priv struct AcChainSummary {
+  chain_count : Int32
+  samples_checked : Int32
+  containment_violations : Int32
+  width_violations : Int32
+  median_ratio : Double
+  operation_counts : Array[Int32]
+}
+
+///|
+fn ac_run_chain_corpus(emit : Bool) -> AcChainSummary {
   let seed : Int32 = 20261210
   let chain_count : Int32 = 200
   let pool_size : Int32 = 4
@@ -386,23 +396,39 @@ test "affine chains contain sampled truths" {
     }
   }
   let median_ratio = ac_median_ratio(ratios)
-  println(
-    "chain containment: chains=\{chain_count.to_string()} samples=\{samples_checked.to_string()} violations=\{containment_violations.to_string()} raw_boundary_misses=\{raw_boundary_misses.to_string()} max_boundary_miss=\{maximum_boundary_miss.to_string()}",
-  )
-  println(
-    "chain width: chains=\{chain_count.to_string()} violations=\{width_violations.to_string()} raw_width_misses=\{raw_width_misses.to_string()} max_relative_excess=\{maximum_width_relative_excess.to_string()} median_ratio=\{median_ratio.to_string()}",
-  )
-  println(
-    "chain ops: add=\{operation_counts[0].to_string()} sub=\{operation_counts[1].to_string()} mul=\{operation_counts[2].to_string()} div=\{operation_counts[3].to_string()}",
-  )
-  assert_true(chain_count >= 200)
-  assert_eq(containment_violations, 0)
-  assert_eq(width_violations, 0)
-  assert_true(median_ratio < 1.0)
-  assert_true(operation_counts[0] > 0)
-  assert_true(operation_counts[1] > 0)
-  assert_true(operation_counts[2] > 0)
-  assert_true(operation_counts[3] > 0)
+  if emit {
+    println(
+      "chain containment: chains=\{chain_count.to_string()} samples=\{samples_checked.to_string()} violations=\{containment_violations.to_string()} raw_boundary_misses=\{raw_boundary_misses.to_string()} max_boundary_miss=\{maximum_boundary_miss.to_string()}",
+    )
+    println(
+      "chain width: chains=\{chain_count.to_string()} violations=\{width_violations.to_string()} raw_width_misses=\{raw_width_misses.to_string()} max_relative_excess=\{maximum_width_relative_excess.to_string()} median_ratio=\{median_ratio.to_string()}",
+    )
+    println(
+      "chain ops: add=\{operation_counts[0].to_string()} sub=\{operation_counts[1].to_string()} mul=\{operation_counts[2].to_string()} div=\{operation_counts[3].to_string()}",
+    )
+  }
+  {
+    chain_count,
+    samples_checked,
+    containment_violations,
+    width_violations,
+    median_ratio,
+    operation_counts,
+  }
+}
+
+///|
+test "affine chains contain sampled truths" {
+  let summary = ac_run_chain_corpus(true)
+  assert_true(summary.chain_count >= 200)
+  assert_true(summary.samples_checked > summary.chain_count)
+  assert_eq(summary.containment_violations, 0)
+  assert_eq(summary.width_violations, 0)
+  assert_true(summary.median_ratio < 1.0)
+  assert_true(summary.operation_counts[0] > 0)
+  assert_true(summary.operation_counts[1] > 0)
+  assert_true(summary.operation_counts[2] > 0)
+  assert_true(summary.operation_counts[3] > 0)
 }
 
 ///|
