@@ -44,6 +44,33 @@ L(x_hat) <= e(x_hat) <= U(x_hat)
 - 没有候选特定的证书时，相应的上界或下界视为不可用，而不是零或无穷小。
 - 条件数估计、残差大小、迭代次数和区间盒宽度本身都不是误差证书。
 
+### Krawczyk 候选包围证书
+
+当 Krawczyk 迭代返回 `ProvenBounded(B)` 时，`B` 是真实解 `x*` 的一个严格区间包围。
+候选 `x_hat` 不必位于最终认证框 `B` 内。实现从 `B` 与当前候选独立构造
+
+```text
+U_enclosure(x_hat) = max_j max(
+    next_up(|x_hat_j - B.lower_j|),
+    next_up(|x_hat_j - B.upper_j|)
+)
+```
+
+该量是绝对无穷范数误差上界。因为绝对值在区间上的最大值出现在端点，所以只要
+`x*_j in B_j`，逐分量就有
+
+```text
+|x_hat_j - x*_j| <= max(|x_hat_j - B.lower_j|, |x_hat_j - B.upper_j|)
+```
+
+向外舍入后取最大分量，得到 `||x_hat - x*||_inf <= U_enclosure(x_hat)`。仅当
+`U_enclosure(x_hat) <= epsilon` 时，该路径才返回 `Certified`。
+
+对以候选为中心、半宽为 `rad(B)` 的对称盒，端点式可化简为
+`d(x_hat, B) + rad(B)`。非对称认证盒必须保留端点形式；只加半宽可能低估候选到较远
+一侧端点的距离。`distance_to_box_upper` 仍作为候选到最近盒面的诊断距离报告，但不能
+单独配半宽充当上界证书。
+
 ## 三态谓词
 
 三态判定由以下三个谓词精确给出：
@@ -66,11 +93,11 @@ NotVerifiable(x_hat)   <=> not Certified(x_hat) and not Rejected(x_hat)
 以下事实都不足以产生 `Certified`：
 
 1. `initial_box` 包含 `x_hat`。包含候选只说明可以把候选送入区间路径，不说明候选位于
-   最终认证框内，也不说明候选误差满足阈值。
+   最终认证框内，也不说明候选误差满足阈值；它只是 Krawczyk/Newton 迭代入口的前置条件。
 2. 某个认证框很窄。窄框只有在同时证明候选属于该框、并由该框导出候选特定的
-   `U(x_hat) <= epsilon` 时，才能支持 `Certified`。
-3. 某个认证框排除了候选。此时框的半径与候选无关，不能把该半径当作候选误差上界；窄框
-   排除候选也不能被解释为 `Certified`。
+   `U_enclosure(x_hat) <= epsilon` 时，才能支持 `Certified`。
+3. 某个认证框排除了候选。此时框半径本身不是候选误差上界；必须使用上面的候选到盒端点
+   距离证书。候选位于最终框外既不是自动拒绝理由，也不能单独当作接受理由。
 4. 区间 Newton 满足 `K(X) subset int(X)`。这证明对应框内的存在性与唯一性前提，不等于
    证明任意候选接近真实解；候选参与和候选误差上界必须另外建立。
 
@@ -83,8 +110,9 @@ NotVerifiable(x_hat)   <=> not Certified(x_hat) and not Rejected(x_hat)
   `Certified`。
 - Neumann 级数严格下界或候选包含于其中的区间矛盾可以产生候选特定的
   `L(x_hat)`；下界超过 `epsilon` 时返回 `Rejected`。
-- Krawczyk 区间认证只有在认证框同时包含候选并给出候选误差上界时，才能参与
-  `Certified`。认证框排除候选时，不得用框半径替代候选证书。
+- Krawczyk 区间认证在 `ProvenBounded(B)` 后计算候选特定的端点误差上界
+  `U_enclosure(x_hat)`；只有该证书不超过 `epsilon` 时才参与 `Certified`。认证框是否
+  包含候选只影响迭代入口，不是接受条件。证书不成立时继续第二道严格路径，不得直接接受。
 
 若所有严格路径都只给出跨越阈值的区间、缺少候选特定证书，或输入使证书无法构造，则返回
 `NotVerifiable`。无效输入、非有限值和向外舍入失败同样失败关闭为 `NotVerifiable`，不得
