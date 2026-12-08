@@ -56,10 +56,27 @@ pub struct RefutationCertificate {
 }
 
 ///|
+/// Self-contained contradiction refutation certificate.
+///
+/// `box` is the Krawczyk pre-image `X` for which the fixed naive image satisfies
+/// `X_j intersect K_j(X) = empty` in at least one component. `image` stores the
+/// canonical naive `K(X)` endpoints. The proof refutes every solution inside
+/// `box`; it is independent of the candidate that triggered the run.
+pub struct ContradictionCertificate {
+  matrix : Array[Array[Float]]
+  rhs : Array[Float]
+  inverse_approx : Array[Array[Float]]
+  box : IntervalVector
+  image : IntervalVector
+  summary : String
+}
+
+///|
 /// A terminal verification result compiled into a checkable certificate.
 pub(all) enum CredibilityCertificate {
   Acceptance(AcceptanceCertificate)
   Refutation(RefutationCertificate)
+  Contradiction(ContradictionCertificate)
 }
 
 ///|
@@ -127,6 +144,27 @@ fn refutation_summary(
   norm_upper : Float,
 ) -> String {
   "reject|threshold=\{threshold.to_string()}|d_lower=\{d_lower.to_string()}|r_lower=\{r_lower.to_string()}|norm_upper=\{norm_upper.to_string()}"
+}
+
+///|
+fn certificate_box_text(box : IntervalVector) -> String {
+  let mut text = ""
+  for i = 0; i < box.length(); i = i + 1 {
+    if i > 0 {
+      text = text + ";"
+    }
+    text = text +
+      "[\{box.values[i].lower.to_string()},\{box.values[i].upper.to_string()}]"
+  }
+  text
+}
+
+///|
+fn contradiction_summary(
+  box : IntervalVector,
+  image : IntervalVector,
+) -> String {
+  "contradiction|proof=\{certificate_box_text(box)}|image=\{certificate_box_text(image)}"
 }
 
 ///|
@@ -249,6 +287,72 @@ pub fn RefutationCertificate::issue(
       norm_upper,
       threshold,
       refutation_summary(threshold, d_lower, r_lower, norm_upper),
+    ),
+  )
+}
+
+///|
+pub fn ContradictionCertificate::new(
+  matrix : Array[Array[Float]],
+  rhs : Array[Float],
+  inverse_approx : Array[Array[Float]],
+  box : IntervalVector,
+  image : IntervalVector,
+  summary : String,
+) -> ContradictionCertificate {
+  {
+    matrix: certificate_copy_matrix(matrix),
+    rhs: certificate_copy_vector(rhs),
+    inverse_approx: certificate_copy_matrix(inverse_approx),
+    box: certificate_copy_box(box),
+    image: certificate_copy_box(image),
+    summary,
+  }
+}
+
+///|
+/// Issue a contradiction certificate only when the fixed naive Krawczyk image
+/// of `box` is disjoint from `box` in at least one component. Affine-only
+/// contradictions that cannot be replayed by the naive operator produce no
+/// certificate.
+pub fn ContradictionCertificate::issue(
+  matrix : Array[Array[Float]],
+  rhs : Array[Float],
+  inverse_approx : Array[Array[Float]],
+  box : IntervalVector,
+) -> ContradictionCertificate? {
+  if box.length() != matrix.length() ||
+    inverse_approx.length() != matrix.length() {
+    return Option::None
+  }
+  let matrix_intervals = match real_matrix_as_intervals(matrix) {
+    Ok(value) => value
+    Err(_) => return Option::None
+  }
+  let rhs_intervals = point_interval_vector(rhs)
+  let image = match
+    try_krawczyk_operator(matrix_intervals, rhs_intervals, inverse_approx, box) {
+    Ok(value) => value
+    Err(_) => return Option::None
+  }
+  let mut disjoint = false
+  for i = 0; i < box.length(); i = i + 1 {
+    match interval_intersection(box.values[i], image.values[i]) {
+      None => disjoint = true
+      Some(_) => ()
+    }
+  }
+  if !disjoint {
+    return Option::None
+  }
+  Option::Some(
+    ContradictionCertificate::new(
+      matrix,
+      rhs,
+      inverse_approx,
+      box,
+      image,
+      contradiction_summary(box, image),
     ),
   )
 }
@@ -471,6 +575,58 @@ fn verify_refutation_certificate(
 }
 
 ///|
+fn verify_contradiction_certificate(
+  certificate : ContradictionCertificate,
+  matrix : Array[Array[Float]],
+  rhs : Array[Float],
+  _candidate : Array[Float],
+) -> Bool {
+  if !certificate_matrix_bits_equal(certificate.matrix, matrix) ||
+    !certificate_vector_bits_equal(certificate.rhs, rhs) {
+    return false
+  }
+  if !certificate_matrix_shape_is_square(matrix) ||
+    rhs.length() != matrix.length() ||
+    certificate.box.length() != matrix.length() ||
+    certificate.image.length() != matrix.length() ||
+    certificate.inverse_approx.length() != matrix.length() ||
+    !certificate_box_is_valid(certificate.box) ||
+    !certificate_box_is_valid(certificate.image) {
+    return false
+  }
+  let matrix_intervals = match real_matrix_as_intervals(matrix) {
+    Ok(value) => value
+    Err(_) => return false
+  }
+  let rhs_intervals = point_interval_vector(rhs)
+  let image = match
+    try_krawczyk_operator(
+      matrix_intervals,
+      rhs_intervals,
+      certificate.inverse_approx,
+      certificate.box,
+    ) {
+    Ok(value) => value
+    Err(_) => return false
+  }
+  if !certificate_box_bits_equal(image, certificate.image) {
+    return false
+  }
+  let mut disjoint = false
+  for i = 0; i < certificate.box.length(); i = i + 1 {
+    match interval_intersection(certificate.box.values[i], image.values[i]) {
+      None => disjoint = true
+      Some(_) => ()
+    }
+  }
+  if !disjoint {
+    return false
+  }
+  certificate.summary ==
+  contradiction_summary(certificate.box, certificate.image)
+}
+
+///|
 /// Minimal trusted certificate verifier.
 ///
 /// It performs only bitwise input checks, interval arithmetic, and comparisons:
@@ -494,5 +650,7 @@ pub fn verify_certificate(
       verify_acceptance_certificate(value, matrix, rhs, candidate)
     Refutation(value) =>
       verify_refutation_certificate(value, matrix, rhs, candidate)
+    Contradiction(value) =>
+      verify_contradiction_certificate(value, matrix, rhs, candidate)
   }
 }
