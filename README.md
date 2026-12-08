@@ -122,7 +122,21 @@ panic。第一阶段最多 50 次迭代，第二阶段最多 200 次；任一阶
 ### 三态矛盾判定
 
 `verify_solution_with_credibility(matrix, b, x, inverse_approx?, initial_box?, tolerance?)`
-严格按以下顺序判定：
+
+判定对象始终是候选 `x_hat`，不是调用方提供的初始盒。三态谓词按
+`docs/verification-contract.md` §「三态谓词」精确定义：
+
+```text
+Certified(x_hat)       <=> U(x_hat) <= epsilon
+Rejected(x_hat)        <=> L(x_hat) > epsilon
+NotVerifiable(x_hat)   <=> not Certified(x_hat) and not Rejected(x_hat)
+```
+
+`U` 是候选特定的严格误差上界证书，`L` 是候选特定的严格误差下界证书。边界固定：
+`U = epsilon` 接受；`L = epsilon` 不拒绝；两条证书同时成立时失败关闭。初始盒包含
+候选、认证框很窄，都不是接受条件；初始盒包含候选只是 Newton 迭代入口的前置条件。
+
+随后严格按以下顺序判定：
 
 1. 输入校验后，先计算与 κ、初始盒均无关的候选误差下界
    `d_lower = next_down(r_lower / ||A||_inf_upper)`。其中 `r_lower` 来自逐行
@@ -161,23 +175,74 @@ panic。第一阶段最多 50 次迭代，第二阶段最多 200 次；任一阶
 
 `CredibilityReport` 包含 `verdict`、`residual_norm`、`relative_residual`、
 `condition_estimate`、`error_upper_bound`、`reason`、`used_method`、`kappa_upper` 与
-`interval_radius`，并在 Krawczyk 候选接受成功时提供 `candidate_distance_upper` 与
-`candidate_error_upper`。`used_method` 记录结论来自 `CandidateEnclosure`、
-`IntervalNewton`、`StrictKappaUpper` 或 `None`；`kappa_upper` 记录 Neumann 级数条件数
-上界；`interval_radius` 记录认证框半宽，`candidate_distance_upper` 记录候选到最近盒面
-的距离，`candidate_error_upper` 记录候选到较远盒端点的合成误差上界。
-`error_upper_bound` 仅在 Neumann 严格上界支撑肯定结论时为 `Some(Double)`。这些值不是
-逐元素误差证明。
+`interval_radius`、`certificate`，并在 Krawczyk 候选接受成功时提供
+`candidate_distance_upper` 与 `candidate_error_upper`。`used_method` 记录结论来自
+`CandidateEnclosure`、`IntervalNewton`、`StrictKappaUpper` 或 `None`；`kappa_upper`
+记录 Neumann 级数条件数上界；`interval_radius` 记录认证框半宽，
+`candidate_distance_upper` 记录候选到最近盒面的诊断距离，`candidate_error_upper`
+记录候选到较远盒端点的合成误差上界。`error_upper_bound` 仅在 Neumann 严格上界支撑
+肯定结论时为 `Some(Double)`。这些值不是逐元素误差证明。
 
-### 效力边界
+#### 证书流转
 
-`NoContradictionFound` 只由 Krawczyk 候选包围证书、无初始盒时的候选自认证膨胀证书或
-Neumann 严格误差上界支撑。认证框很窄不是接受条件；初始盒包含候选也只是 Newton 迭代
-入口条件，最终认证框无需包含候选。自认证膨胀从候选自身构造盒，因此无需调用方猜测盒；
-它仍受 `kmax` 与 `Rmax` 预算约束，失败关闭为不可验证。
-候选包围证书使用绝对无穷范数，报告中的 `candidate_error_upper` 必须与阈值同量纲解释。
-Neumann 上界要求 `||I - A R||_inf < 1`；近似逆质量差时该条件不成立，判定保持不可验证。
-该上界不是逐元素误差证明，也不覆盖模型误差或输入本身的误差。幂迭代条件数仅用于诊断。
+终态判定签发自包含证书，复核器只重算区间乘加、固定 naive Krawczyk 重放和比较，不运行
+膨胀、后端选择或回退策略：
+
+```text
+判定引擎 ──签发──► Acceptance / Refutation / Contradiction ──复核──► true
+   │                              │
+   │                              └─ 伪造字段/端点/阈值/后端标签 ──► false
+   └─ NotVerifiable ──► 无证书（本来就没有结论）
+```
+
+覆盖矩阵见 `docs/verification-contract.md` §「证书覆盖矩阵」：
+
+| 终态路径 | 证书类型 | 审计覆盖 |
+| --- | --- | ---: |
+| 前置免 κ 区间下界拒绝 | `Refutation` | 70 / 70 |
+| 区间 Newton 矛盾拒绝 | `Contradiction` | 42 / 42 |
+| 候选感知 / 自认证膨胀接受 | `Acceptance` | 74 / 74 |
+| κ 严格下界拒绝（第二道） | `None`，`reason` 点名路径 | 0 / 66 |
+| κ 严格上界接受 | `None`，`reason` 点名路径 | 0 / 30 |
+
+#### 失败模式库
+
+失败模式评测使用固定种子、每模式每档 10 例；明显档必须 100% 捕获，近真档必须零误杀：
+
+| 模式 | 错误形态 | 门禁表现 |
+| --- | --- | --- |
+| 量级漂移 | 解向量整体差 `10^k` | 明显档拒绝 |
+| 单分量符号翻转 | 一个分量正负号错误 | 明显档拒绝 |
+| 转置混淆 | 用 `Aᵀx=b` 的解冒充原系统解 | 明显档拒绝 |
+| 右端项错位 | `b` 分量置换 | 明显档拒绝 |
+| 有效数字截断 | 解只保留 `k` 位 | 明显档拒绝 |
+| 迭代器假收敛 | `max_iter` 截断的中间解 | 明显档拒绝 |
+| 量化管线 | 量化系统解冒充原系统解 | 明显档拒绝 |
+
+当前结果：明显档 `70/70` 捕获，近真档 `0` 误杀，中间档 `4` 例接受全部携带可复核
+端点证书。机器生成的完整数字见 `docs/audit-report.md`。
+
+#### 已知边界
+
+1. 区间残差在乘法溢出、无效区间或非有限值时不可用；前置否决门保守跳过，不回退到浮点
+   近似残差，也不 panic。
+2. 仿射 Krawczyk 是默认后端；仿射不可用或不改善时回退到 naive 重放。点/对角矩阵通常
+   没有可回收的区间依赖，收益接近 1。
+3. κ 严格下界拒绝与 κ 严格上界接受暂不签发证书：报告保持 `certificate == None`，并在
+   `reason` 中点名路径。补证书需要把 Neumann 上界链并入复核器，会显著扩大 TCB。
+4. 形式化证明只覆盖无舍入、有界维度的整数骨架；生产 `Float`/IEEE-754 实现（含
+   `next_up`/`next_down`）不在证明范围内。
+5. 形式化负对照目前只到 timeout 级 `cannot prove`，不是 countermodel 级反例。
+6. 共享噪声二维命题 `lim_shared_2sym` 仍是 timeout 级归档；单符号收缩
+   `lim_shared_1sym` 可通过，但那是对有界维度限制的重试，不是对核心目标的弱化。
+
+#### 快速上手（签名示意，非最终代码）
+
+```moonbit
+let report = @verification.verify_solution_with_credibility(matrix, b, x, tolerance=1.0e-6)
+let certificate = report.certificate
+let replayable = match certificate { Some(cert) => @verification.verify_certificate(cert, matrix, b, x); None => false }
+```
 
 ## 适用条件与已知局限
 
