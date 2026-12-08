@@ -1,0 +1,12 @@
+fn abs_i32(x : Int32) -> Int32 {
+  if x < 0 {
+    -x
+  } else {
+    x
+  }
+}
+
+lemma bad_radius(c0 : Int32, c1 : Int32, c2 : Int32) where {
+  proof_ensure: abs_i32(c0) + abs_i32(c1) + abs_i32(c2) < 0,
+} {
+}
