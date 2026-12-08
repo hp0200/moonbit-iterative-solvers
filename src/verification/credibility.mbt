@@ -319,38 +319,80 @@ fn norm_upper_inf(matrix : Array[Array[Float]]) -> Float {
 }
 
 ///|
-/// Floating infinity-norm residual rounded one ulp downward.
+/// Interval enclosure of one residual component `b_i - sum_j A_ij x_j`.
 ///
-/// This stage uses the current floating-point recomputation of `b - A x`.
-/// Making the residual itself a rigorous interval enclosure is deferred to the
-/// next-stage interval residual certificate; the value here is still a useful
-/// approximate lower-bound ingredient, not a final interval proof.
-fn residual_inf_norm_lower(
+/// The accumulator starts as the point interval `[b_i, b_i]`. Every product is
+/// formed with `Interval::mul`, every subtraction with `Interval::sub`, and all
+/// operations round outward. Any invalid input, overflow, NaN, or interval
+/// operation error makes the certificate unavailable.
+fn residual_interval_row(
   matrix : Array[Array[Float]],
   b : Array[Float],
   x : Array[Float],
-) -> Float {
+  i : Int32,
+) -> Interval? {
   let n = matrix.length()
-  let mut residual_norm : Float = 0.0
-  for i = 0; i < n; i = i + 1 {
-    let row = matrix[i]
-    let mut product : Float = 0.0
-    for j = 0; j < n; j = j + 1 {
-      product = product + row[j] * x[j]
+  if i < 0 || i >= n || b.length() != n || x.length() != n {
+    return Option::None
+  }
+  let row = matrix[i]
+  if row.length() != n {
+    return Option::None
+  }
+  let mut residual = Interval::new(b[i], b[i])
+  for j = 0; j < n; j = j + 1 {
+    let product_interval = Interval::new(row[j], row[j])
+    let x_interval = Interval::new(x[j], x[j])
+    let product = match product_interval.mul(x_interval) {
+      Ok(value) => value
+      Err(_) => return Option::None
     }
-    let residual = b[i] - product
-    if !is_finite(residual) {
-      return 0.0
+    residual = match residual.sub(product) {
+      Ok(value) => value
+      Err(_) => return Option::None
     }
-    let magnitude = Float::abs(residual)
-    if magnitude > residual_norm {
-      residual_norm = magnitude
+    if !residual.is_valid() {
+      return Option::None
     }
   }
-  if residual_norm == 0.0 {
-    0.0
+  Option::Some(residual)
+}
+
+///|
+/// Rigorous lower bound for `||b - A x||_inf`.
+///
+/// For each residual interval `[l, u]`, the absolute-value lower bound is zero
+/// when the interval contains zero and `min(|l|, |u|)` otherwise. The maximum
+/// over components bounds the infinity norm from below; the final result is
+/// rounded downward. Any unavailable row interval makes the whole certificate
+/// unavailable.
+fn r_lower_inf(
+  matrix : Array[Array[Float]],
+  b : Array[Float],
+  x : Array[Float],
+) -> Float? {
+  if matrix.length() != b.length() {
+    return Option::None
+  }
+  let mut lower : Float = 0.0
+  for i = 0; i < matrix.length(); i = i + 1 {
+    let residual = match residual_interval_row(matrix, b, x, i) {
+      Option::Some(value) => value
+      Option::None => return Option::None
+    }
+    let component : Float = if residual.lower <= 0.0 && residual.upper >= 0.0 {
+      0.0
+    } else {
+      Float::min(Float::abs(residual.lower), Float::abs(residual.upper))
+    }
+    if component > lower {
+      lower = component
+    }
+  }
+  if lower == 0.0 {
+    Option::Some(0.0)
   } else {
-    next_down(residual_norm)
+    Option::Some(next_down(lower))
   }
 }
 
@@ -370,35 +412,48 @@ fn residual_inf_norm_lower(
 /// ||e(x_hat)||_inf >= ||b - A x_hat||_inf / ||A||_inf.
 /// ```
 ///
-/// The residual is rounded downward and the row-sum matrix norm upward. This
-/// path depends only on the candidate, never on an initial interval box or a
-/// condition number. If the quotient is not a usable finite positive value,
-/// zero is returned so the caller does not reject on an unavailable bound.
+/// The residual lower bound is derived from outward-rounded interval rows and
+/// the row-sum matrix norm is rounded upward. The certificate chain is
+///
+/// ```text
+/// ||x - x_hat||_inf >= ||b - A x_hat||_inf / ||A||_inf
+///                    >= r_lower / norm_upper.
+/// ```
+///
+/// This path depends only on the candidate, never on an initial interval box or
+/// a condition number. If the interval residual certificate is unavailable, the
+/// result is `None` so the caller skips this gate rather than rejecting.
 fn lower_bound_candidate(
   matrix : Array[Array[Float]],
   b : Array[Float],
   x : Array[Float],
-) -> Float {
-  let r_lower = residual_inf_norm_lower(matrix, b, x)
+) -> Float? {
+  let r_lower = match r_lower_inf(matrix, b, x) {
+    Option::Some(value) => value
+    Option::None => return Option::None
+  }
   let norm_upper = norm_upper_inf(matrix)
   if !is_finite(r_lower) ||
     !is_finite(norm_upper) ||
-    r_lower <= 0.0 ||
+    r_lower < 0.0 ||
     norm_upper <= 0.0 {
-    return 0.0
+    return Option::None
+  }
+  if r_lower == 0.0 {
+    return Option::Some(0.0)
   }
   let quotient = r_lower / norm_upper
   if quotient.is_nan() {
-    return 0.0
+    return Option::None
   }
   if quotient.is_inf() {
-    return positive_infinity()
+    return Option::Some(positive_infinity())
   }
   let d_lower = next_down(quotient)
   if d_lower < 0.0 {
-    0.0
+    Option::Some(0.0)
   } else {
-    d_lower
+    Option::Some(d_lower)
   }
 }
 
@@ -480,8 +535,10 @@ fn strict_kappa_report(
 ///
 /// The state machine is:
 /// 0. After input validation, compute the box- and kappa-independent candidate
-///    error lower bound `d_lower`. If `d_lower > threshold`, return `Rejected`
-///    immediately. No initial-box or interval path can bypass this gate.
+///    error lower bound `d_lower` from outward-rounded interval residuals. If
+///    `d_lower > threshold`, return `Rejected` immediately. If the interval
+///    certificate is unavailable, skip this gate and continue to the remaining
+///    strict paths. No initial-box or interval path can bypass a successful veto.
 /// 1. If an `initial_box` is supplied and contains `x`, try Krawczyk interval
 ///    Newton. For `ProvenBounded`, acceptance requires a finite radius and a
 ///    finite endpoint certificate
@@ -545,22 +602,28 @@ pub fn verify_solution_with_credibility(
       // main@04c65e6 移除的是数学错误的 kappa_lower 否决：kappa_lower 不是
       // 单侧误差界。本门不同，它使用数学正确的
       // ||x - x_hat||_inf >= ||b - A x_hat||_inf / ||A||_inf，
-      // 与 kappa 和初始盒均无关。它必须在任何区间或 Neumann 分支之前无条件执行。
-      let d_lower = lower_bound_candidate(matrix, b, x)
-      if d_lower > threshold {
-        let r_lower = residual_inf_norm_lower(matrix, b, x)
-        let norm_upper = norm_upper_inf(matrix)
-        return CredibilityReport::new(
-          Rejected,
-          report.residual_norm,
-          report.relative_error,
-          unestimated_condition(),
-          Option::None,
-          "免 κ 误差下界门：d_lower = \{d_lower.to_string()}，r_lower = \{r_lower.to_string()}，||A||∞ upper = \{norm_upper.to_string()}；d_lower 超过阈值 \{threshold.to_string()}，候选被 Rejected。",
-          VerificationMethod::None,
-          Option::None,
-          Option::None,
-        )
+      // 与 kappa 和初始盒均无关。证书可用时，它必须在任何区间或 Neumann 分支之前执行。
+      match lower_bound_candidate(matrix, b, x) {
+        Option::Some(d_lower) =>
+          if d_lower > threshold {
+            let r_lower = match r_lower_inf(matrix, b, x) {
+              Option::Some(value) => value.to_string()
+              Option::None => "unavailable"
+            }
+            let norm_upper = norm_upper_inf(matrix)
+            return CredibilityReport::new(
+              Rejected,
+              report.residual_norm,
+              report.relative_error,
+              unestimated_condition(),
+              Option::None,
+              "免 κ 误差下界门：d_lower = \{d_lower.to_string()}，r_lower = \{r_lower}，||A||∞ upper = \{norm_upper.to_string()}；d_lower 超过阈值 \{threshold.to_string()}，候选被 Rejected。",
+              VerificationMethod::None,
+              Option::None,
+              Option::None,
+            )
+          }
+        Option::None => ()
       }
       let estimate = estimate_condition_number(matrix)
       let approximate_inverse = match inverse_approx {
