@@ -86,8 +86,8 @@ pub fn CredibilityVerdict::is_not_verifiable(self : CredibilityVerdict) -> Bool 
 /// enclosure predicate. The latter is the outward-rounded maximum distance
 /// from the candidate to either endpoint of the certified box in each
 /// component. `certificate` carries a self-contained terminal certificate when
-/// the verdict is backed by the certificate-enabled acceptance or lower-bound
-/// rejection path; `NotVerifiableFromResidual` never carries one.
+/// the verdict is backed by the certificate-enabled acceptance, lower-bound, or
+/// Newton-contradiction path; `NotVerifiableFromResidual` never carries one.
 pub struct CredibilityReport {
   verdict : CredibilityVerdict
   residual_norm : Float
@@ -177,7 +177,7 @@ fn report_with_reason(
 fn unreplayable_rejection_note(report : CredibilityReport) -> String {
   match report.used_method {
     IntervalNewton =>
-      "该拒绝由 Newton 矛盾判定，重放证明暂未纳入证书体系。"
+      "该拒绝由 Newton 矛盾判定，但固定 naive 重放未能复现 X ∩ K(X) = ∅，暂不可第三方重放。"
     StrictKappaUpper =>
       "该拒绝由 κ 严格下界判定，重放证明暂未纳入证书体系。"
     CandidateEnclosure | None => "该拒绝结论暂不可第三方重放。"
@@ -918,6 +918,24 @@ fn issue_refutation_certificate(
 }
 
 ///|
+fn issue_contradiction_certificate(
+  matrix : Array[Array[Float]],
+  b : Array[Float],
+  inverse_approx : Array[Array[Float]],
+  box : IntervalVector?,
+) -> CredibilityCertificate? {
+  let witness = match box {
+    Option::Some(value) => value
+    Option::None => return Option::None
+  }
+  match ContradictionCertificate::issue(matrix, b, inverse_approx, witness) {
+    Option::Some(value) =>
+      Option::Some(CredibilityCertificate::Contradiction(value))
+    Option::None => Option::None
+  }
+}
+
+///|
 fn attach_certificate(
   report : CredibilityReport,
   certificate : CredibilityCertificate?,
@@ -972,8 +990,10 @@ fn attach_certificate(
 ///    finite endpoint certificate
 ///    `max_j max(|x_hat_j - lower_j|, |x_hat_j - upper_j|) <= threshold`.
 ///    This bounds `||x - x_hat||_inf` for every `x` in the certified box.
-///    `ProvenContradiction` yields `Rejected`; every other enclosure result
-///    proceeds to step 2.
+///    `ProvenContradiction` yields `Rejected`, with a replayable contradiction
+///    certificate when the fixed naive image is also disjoint; otherwise the
+///    report keeps `certificate == None` and names the unreplayable path.
+///    Every other enclosure result proceeds to step 2.
 /// 2. With `R = inverse_approx` (or a diagonal Jacobi approximation when R is
 ///    omitted), compute the strict Neumann bound `kappa_upper`. A strict
 ///    relative-error lower bound above `threshold` yields `Rejected`; a strict
@@ -1166,20 +1186,28 @@ pub fn verify_solution_with_credibility(
                 )
               }
             }
-            ProvenContradiction =>
-              finalize_terminal_report(
-                CredibilityReport::new(
-                  Rejected,
-                  report.residual_norm,
-                  report.relative_error,
-                  estimate,
-                  Option::None,
-                  "区间 Newton 在给定初始框内发现 X ∩ K(X) = ∅，证明该框内无解。",
-                  VerificationMethod::IntervalNewton,
-                  Option::None,
-                  Option::None,
+            ProvenContradiction => {
+              let rejection = CredibilityReport::new(
+                Rejected,
+                report.residual_norm,
+                report.relative_error,
+                estimate,
+                Option::None,
+                "区间 Newton 在给定初始框内发现 X ∩ K(X) = ∅，证明该框内无解。",
+                VerificationMethod::IntervalNewton,
+                Option::None,
+                Option::None,
+              )
+              attach_certificate(
+                rejection,
+                issue_contradiction_certificate(
+                  matrix,
+                  b,
+                  approximate_inverse,
+                  newton.proof_box,
                 ),
               )
+            }
             NotVerifiable =>
               strict_kappa_report(
                 matrix,
@@ -1257,8 +1285,28 @@ pub fn verify_solution_with_credibility(
                 inflation_fallback_report(strict_report, inflation)
               }
             }
-            ProvenContradiction =>
-              inflation_fallback_report(strict_report, inflation)
+            ProvenContradiction => {
+              let rejection = CredibilityReport::new(
+                Rejected,
+                report.residual_norm,
+                report.relative_error,
+                estimate,
+                Option::None,
+                "自认证膨胀在盒内发现 X ∩ K(X) = ∅，证明该框内无解。",
+                VerificationMethod::IntervalNewton,
+                Option::None,
+                Option::None,
+              )
+              attach_certificate(
+                rejection,
+                issue_contradiction_certificate(
+                  matrix,
+                  b,
+                  approximate_inverse,
+                  inflation.proof_box,
+                ),
+              )
+            }
             NotVerifiable => inflation_fallback_report(strict_report, inflation)
           }
         }
