@@ -30,8 +30,11 @@
 
 ### 采信判定
 
-- 区间 Newton 的 `ProvenBounded` 半径不超过阈值时返回 `NoContradictionFound`，并记录 `used_method = IntervalNewton`。
+- 区间 Newton 的 `ProvenBounded` 必须再计算候选特定的端点误差上界；上界不超过阈值时返回 `NoContradictionFound`，并记录 `used_method = CandidateEnclosure`。
+- 固定种子语料验证接受证书不低于真实无穷范数误差，并验证候选位于认证框外时不再仅凭框窄接受。
+- 候选到认证框的距离、半宽半径与合成端点上界写入报告；最终认证框无需包含候选。
 - 区间 Newton 的 `ProvenContradiction` 返回 `Rejected`。
+- 免 κ 候选误差下界超过阈值时优先返回 `Rejected`，不由区间或 Neumann 路径豁免。
 - Neumann 严格误差下界超过阈值时返回 `Rejected`，并记录 `used_method = StrictKappaUpper`。
 - Neumann 严格误差上界不超过阈值时返回 `NoContradictionFound`。
 - `||I - A R||_inf >= 1` 导致严格上界不可用时返回 `NotVerifiableFromResidual`。
