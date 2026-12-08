@@ -7,6 +7,12 @@ pub(all) enum VerificationResult {
 }
 
 ///|
+priv struct IntervalNewtonOutcome {
+  result : VerificationResult
+  proof_box : IntervalVector?
+}
+
+///|
 /// Backend selection for the Krawczyk iteration.
 pub(all) enum KrawczykBackend {
   Naive
@@ -925,6 +931,55 @@ fn radii_not_larger(next : IntervalVector, current : IntervalVector) -> Bool {
 }
 
 ///|
+/// Internal Krawczyk re-entry point that also returns the strict-inclusion
+/// pre-image `X` satisfying `K(X) subset int(X)`. Certificate issuance uses
+/// that box as the enclosure witness; the public result remains unchanged.
+fn interval_newton_with_proof(
+  matrix : Array[Array[Interval]],
+  b : IntervalVector,
+  inverse_approx : Array[Array[Float]],
+  initial_box : IntervalVector,
+  max_iter : Int32,
+  tol : Float,
+  backend : KrawczykBackend,
+) -> IntervalNewtonOutcome {
+  if max_iter <= 0 || !is_finite_float(tol) || tol < 0.0 {
+    return { result: NotVerifiable, proof_box: Option::None, }
+  }
+  match validate_krawczyk_inputs(matrix, b, inverse_approx, initial_box) {
+    Err(_) => return { result: NotVerifiable, proof_box: Option::None, }
+    Ok(_) => ()
+  }
+  let mut current = initial_box
+  for _iter = 0; _iter < max_iter; _iter = _iter + 1 {
+    let image = match
+      try_krawczyk_operator_with_backend(
+        matrix, b, inverse_approx, current, backend,
+      ) {
+      Ok(value) => value
+      Err(_) => return { result: NotVerifiable, proof_box: Option::None, }
+    }
+    let next = match intersect_interval_vectors(current, image) {
+      Ok(None) =>
+        return { result: ProvenContradiction, proof_box: Option::None, }
+      Ok(Some(value)) => value
+      Err(_) => return { result: NotVerifiable, proof_box: Option::None, }
+    }
+    if !radii_not_larger(next, current) {
+      return { result: NotVerifiable, proof_box: Option::None, }
+    }
+    if vector_is_strictly_inside(image, current) {
+      return { result: ProvenBounded(next), proof_box: Option::Some(current), }
+    }
+    if all_radii_below(next, tol) {
+      return { result: NotVerifiable, proof_box: Option::None, }
+    }
+    current = next
+  }
+  { result: NotVerifiable, proof_box: Option::None, }
+}
+
+///|
 /// Run the Krawczyk interval-Newton iteration.
 ///
 /// Starting from `X`, the iteration computes `K(X)` and then `X := X ∩ K(X)`.
@@ -942,41 +997,11 @@ pub fn interval_newton(
   tol : Float,
   krawczyk_backend? : KrawczykBackend,
 ) -> VerificationResult {
-  if max_iter <= 0 || !is_finite_float(tol) || tol < 0.0 {
-    return NotVerifiable
-  }
-  match validate_krawczyk_inputs(matrix, b, inverse_approx, initial_box) {
-    Err(_) => return NotVerifiable
-    Ok(_) => ()
-  }
-  let mut current = initial_box
   let backend = match krawczyk_backend {
     Some(value) => value
     Option::None => default_krawczyk_backend
   }
-  for _iter = 0; _iter < max_iter; _iter = _iter + 1 {
-    let image = match
-      try_krawczyk_operator_with_backend(
-        matrix, b, inverse_approx, current, backend,
-      ) {
-      Ok(value) => value
-      Err(_) => return NotVerifiable
-    }
-    let next = match intersect_interval_vectors(current, image) {
-      Ok(None) => return ProvenContradiction
-      Ok(Some(value)) => value
-      Err(_) => return NotVerifiable
-    }
-    if !radii_not_larger(next, current) {
-      return NotVerifiable
-    }
-    if vector_is_strictly_inside(image, current) {
-      return ProvenBounded(next)
-    }
-    if all_radii_below(next, tol) {
-      return NotVerifiable
-    }
-    current = next
-  }
-  NotVerifiable
+  interval_newton_with_proof(
+    matrix, b, inverse_approx, initial_box, max_iter, tol, backend,
+  ).result
 }
