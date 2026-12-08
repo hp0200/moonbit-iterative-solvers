@@ -124,38 +124,48 @@ panic。第一阶段最多 50 次迭代，第二阶段最多 200 次；任一阶
 `verify_solution_with_credibility(matrix, b, x, inverse_approx?, initial_box?, tolerance?)`
 严格按以下顺序判定：
 
-1. 若提供 `initial_box` 且候选解 `x` 位于框内，先运行 Krawczyk 区间 Newton：
-   - `ProvenBounded` 且认证区间半径不超过阈值：返回 `NoContradictionFound`；
+1. 输入校验后，先计算与 κ、初始盒均无关的候选误差下界
+   `d_lower = next_down(r_lower / ||A||_inf_upper)`。若 `d_lower` 大于阈值，立即返回
+   `Rejected`，任何区间或 Neumann 路径都不能绕过。
+2. 若提供 `initial_box` 且候选解 `x` 位于框内，运行 Krawczyk 区间 Newton：
+   - `ProvenBounded(B)`：从认证框端点计算候选特定的绝对无穷范数上界
+     `U = max_j max(|x_j - B.lower_j|, |x_j - B.upper_j|)`。`U` 有限且不超过阈值时返回
+     `NoContradictionFound`，并记录 `used_method = CandidateEnclosure`；
    - `ProvenContradiction`：返回 `Rejected`；
-   - 其它结果：进入第 2 步。
-2. 使用调用方提供的近似逆 `R`，或对角 Jacobi 近似逆，计算 Neumann 级数严格条件数
+   - 其它结果或候选包围证书不成立：进入第 3 步，不得仅凭认证框窄而接受。
+3. 使用调用方提供的近似逆 `R`，或对角 Jacobi 近似逆，计算 Neumann 级数严格条件数
    上界 `kappa_upper = ||A||_inf ||R||_inf / (1 - ||I - A R||_inf)`。仅当
    `||I - A R||_inf < 1` 时该上界可用；否则返回 `NotVerifiableFromResidual`。
-3. 计算严格相对误差下界 `||r||_inf / (kappa_upper ||b||_inf)`。若其大于阈值，返回
+4. 计算严格相对误差下界 `||r||_inf / (kappa_upper ||b||_inf)`。若其大于阈值，返回
    `Rejected`。
-4. 计算严格相对误差上界 `kappa_upper ||r||_inf / ||b||_inf`。若其不大于阈值，返回
+5. 计算严格相对误差上界 `kappa_upper ||r||_inf / ||b||_inf`。若其不大于阈值，返回
    `NoContradictionFound`。
-5. 若下界未触发拒绝、上界又未支撑接受，返回 `NotVerifiableFromResidual`。
+6. 若下界未触发拒绝、上界又未支撑接受，返回 `NotVerifiableFromResidual`。
 
 幂迭代得到的是条件数下界，不能单独支撑肯定或否定结论，因此不再参与判定。严格路径
 必须区分误差下界与误差上界：同一个单侧标量不能同时用于安全接受和安全拒绝。
 
 | 结论 | 含义 | 适用前提 |
 | --- | --- | --- |
-| `NoContradictionFound` | 未发现矛盾 | 区间 Newton 认证半径达标，或 Neumann 严格误差上界不超过阈值；不构成正确性保证 |
-| `Rejected` | 拒绝 | 区间 Newton 证明框内无解，或 Neumann 严格误差下界超过阈值 |
+| `NoContradictionFound` | 未发现矛盾 | 候选感知的 Krawczyk 包围证书或 Neumann 严格误差上界不超过阈值；不构成正确性保证 |
+| `Rejected` | 拒绝 | 免 κ 候选误差下界超过阈值、区间 Newton 证明框内无解，或 Neumann 严格误差下界超过阈值 |
 | `NotVerifiableFromResidual` | 不可据残差判定 | 两条严格路径均未给出结论；或输入无法验证 |
 
 `CredibilityReport` 包含 `verdict`、`residual_norm`、`relative_residual`、
 `condition_estimate`、`error_upper_bound`、`reason`、`used_method`、`kappa_upper` 与
-`interval_radius`。`used_method` 记录结论来自 `IntervalNewton`、`StrictKappaUpper` 或
-`None`；`kappa_upper` 记录 Neumann 级数条件数上界；`interval_radius` 记录区间 Newton
-认证框半径。`error_upper_bound` 仅在 Neumann 严格上界支撑肯定结论时为 `Some(Double)`。
-该值不是逐元素误差证明。
+`interval_radius`，并在 Krawczyk 候选接受成功时提供 `candidate_distance_upper` 与
+`candidate_error_upper`。`used_method` 记录结论来自 `CandidateEnclosure`、
+`IntervalNewton`、`StrictKappaUpper` 或 `None`；`kappa_upper` 记录 Neumann 级数条件数
+上界；`interval_radius` 记录认证框半宽，`candidate_distance_upper` 记录候选到最近盒面
+的距离，`candidate_error_upper` 记录候选到较远盒端点的合成误差上界。
+`error_upper_bound` 仅在 Neumann 严格上界支撑肯定结论时为 `Some(Double)`。这些值不是
+逐元素误差证明。
 
 ### 效力边界
 
-`NoContradictionFound` 只由区间 Newton 的严格收缩证明，或 Neumann 严格误差上界支撑。
+`NoContradictionFound` 只由 Krawczyk 候选包围证书或 Neumann 严格误差上界支撑。认证框
+很窄不是接受条件；初始盒包含候选也只是 Newton 迭代入口条件，最终认证框无需包含候选。
+候选包围证书使用绝对无穷范数，报告中的 `candidate_error_upper` 必须与阈值同量纲解释。
 Neumann 上界要求 `||I - A R||_inf < 1`；近似逆质量差时该条件不成立，判定保持不可验证。
 该上界不是逐元素误差证明，也不覆盖模型误差或输入本身的误差。幂迭代条件数仅用于诊断。
 
@@ -165,8 +175,8 @@ Neumann 上界要求 `||I - A R||_inf < 1`；近似逆质量差时该条件不�
 - 用 Gershgorin 圆盘定理给出 κ 的 O(n) **上界**（独立辅助接口）
 - 用 Neumann 级数给出 κ 的**严格上界**，用于三态判定中的肯定结论
 - 用区间 Newton / Krawczyk 给出解框的严格包含与矛盾证明
-- 当区间认证半径或严格误差上界不超过 τ 时，给出 `NoContradictionFound`
-- 当区间 Newton 证明无解或严格误差下界超过 τ 时，给出 `Rejected`
+- 当候选感知的 Krawczyk 包围证书或严格误差上界不超过 τ 时，给出 `NoContradictionFound`
+- 当免 κ 误差下界、区间矛盾或严格误差下界超过 τ 时，给出 `Rejected`
 
 ### 本库不能做什么
 - **不能证明解是正确的**
@@ -176,7 +186,8 @@ Neumann 上界要求 `||I - A R||_inf < 1`；近似逆质量差时该条件不�
 
 ### 失效边界
 - Neumann 上界要求 `||I - A R||_inf < 1`；收缩条件失败时返回不可验证
-- 区间 Newton 需要包含候选解的初始框；无收缩或区间膨胀时返回不可验证
+- 区间 Newton 的入口需要包含候选解的初始框；无收缩或区间膨胀时返回不可验证。
+  最终认证框不要求包含候选，接受由候选到认证框端点的误差证书决定
 - 谱密集矩阵（λ_{n−1}/λ_n ≈ 1）反幂迭代收敛慢，但该估计只用于诊断
 - Gershgorin 上界要求严格对角占优（min(a_ii − R_i) > 0），否则 κ̂_G 判为
   无意义并返回 None
@@ -445,6 +456,7 @@ moon test --target js
 - 新增 `estimate_condition_number` / `ConditionEstimate`，用幂迭代估计对称正定矩阵条件数。
 - 扩展 `ConditionEstimate`，增加多起点收敛、移位、最终残差与离散度诊断字段。
 - 新增 `verify_solution_with_credibility` / `CredibilityReport`，提供三态矛盾判定结论与严格验证方法字段。
+- 新增候选感知的 Krawczyk 包围接受证书与 `CandidateEnclosure` 方法标签；认证框窄本身不再足以接受。
 - 重写矛盾判定优先级：区间 Newton 或 Neumann 严格上界支撑 `NoContradictionFound`，幂迭代下界不参与判定。
 - 为最小特征值反幂迭代加入两阶段自适应移位，并对超过 `1.0e8` 的移位条件数标记未收敛。
 - 保留 `verify_solution`、`VerificationReport` 与既有求解器 API 不变。
