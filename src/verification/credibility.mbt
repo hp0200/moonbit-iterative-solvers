@@ -170,6 +170,21 @@ fn report_with_reason(
 }
 
 ///|
+/// Name the proof path of a terminal rejection that has no replayable
+/// certificate. The explicit `certificate == None` remains visible to callers;
+/// the reason text only explains why that terminal conclusion cannot yet be
+/// replayed by the minimal certificate verifier.
+fn unreplayable_rejection_note(report : CredibilityReport) -> String {
+  match report.used_method {
+    IntervalNewton =>
+      "该拒绝由 Newton 矛盾判定，重放证明暂未纳入证书体系。"
+    StrictKappaUpper =>
+      "该拒绝由 κ 严格下界判定，重放证明暂未纳入证书体系。"
+    CandidateEnclosure | None => "该拒绝结论暂不可第三方重放。"
+  }
+}
+
+///|
 /// Terminal reports without a replayable certificate must say so explicitly.
 /// This keeps the contract's promise no larger than observable behavior.
 fn finalize_terminal_report(report : CredibilityReport) -> CredibilityReport {
@@ -186,13 +201,11 @@ fn finalize_terminal_report(report : CredibilityReport) -> CredibilityReport {
           )
         }
       } else if report.verdict.is_rejected() {
-        if report.reason.contains("该拒绝结论暂不可第三方重放") {
+        let note = unreplayable_rejection_note(report)
+        if report.reason.contains(note) {
           report
         } else {
-          report_with_reason(
-            report,
-            "\{report.reason} 该拒绝结论暂不可第三方重放。",
-          )
+          report_with_reason(report, "\{report.reason} \{note}")
         }
       } else {
         report
