@@ -1,0 +1,21 @@
+fn abs_i32(x : Int32) -> Int32 {
+  if x < 0 {
+    -x
+  } else {
+    x
+  }
+}
+
+lemma abs_nonneg(x : Int32) where {
+  proof_ensure: 0 <= abs_i32(x),
+} {
+}
+
+lemma radius_nonnegative(a : FixedArray[Int32]) where {
+  proof_require: a.length() == 3,
+  proof_ensure: 0 <= abs_i32(a[0]) + abs_i32(a[1]) + abs_i32(a[2]),
+} {
+  abs_nonneg(a[0])
+  abs_nonneg(a[1])
+  abs_nonneg(a[2])
+}
