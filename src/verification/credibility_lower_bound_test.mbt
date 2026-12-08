@@ -216,3 +216,33 @@ test "candidate lower bound rejects with Neumann unavailable" {
   assert_true(report.reason.contains("r_lower"))
   assert_true(report.reason.contains("||A||∞ upper"))
 }
+
+///|
+// Floating-point residual evaluation loses the cancellation in row 0:
+// 1e8 * 1 + 1 * 1 + (-1e8) * 1 is exactly 1, but the sequential Float sum
+// rounds the middle term away before subtracting the last term. The candidate
+// differs from the true solution only by a representable perturbation near
+// 1e-8, so the interval residual must enclose zero and skip the veto gate.
+test "interval residual avoids catastrophic cancellation rejection" {
+  let matrix : Array[Array[Float]] = [
+    [1.0e8, 1.0, -1.0e8, 0.0],
+    [0.0, 1.0, 0.0, 0.0],
+    [0.0, 0.0, 1.0, 0.0],
+    [0.0, 0.0, 0.0, 1.0],
+  ]
+  let exact : Array[Float] = [1.0, 1.0, 1.0, 1.0e-8]
+  let b : Array[Float] = [1.0, 1.0, 1.0, 1.0e-8]
+  let candidate : Array[Float] = [1.0, 1.0, 1.0, 1.0e-8 + 1.0e-13]
+  let report = @verification.verify_solution_with_credibility(
+    matrix,
+    b,
+    candidate,
+    tolerance=1.0e-9,
+  )
+  println(
+    "cancellation case: verdict=\{report.verdict.label()} method=\{report.used_method.label()} reason=\{report.reason}",
+  )
+  assert_true(lb_error_inf(candidate, exact) <= 1.0e-9)
+  assert_eq(report.verdict.label(), "NotVerifiableFromResidual")
+  assert_false(report.verdict.is_rejected())
+}
