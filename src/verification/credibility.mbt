@@ -551,6 +551,21 @@ fn lower_bound_candidate(
 }
 
 ///|
+/// Kappa-lower conclusions are advice-only by construction. This helper's
+/// return type is `JudgmentAdvice`, so this exit cannot construct `Rejected`
+/// or any other terminal verdict. The mathematical lower bound is diagnostic;
+/// the candidate-level rejection authority remains exclusively the interval
+/// residual RefutationCertificate.
+fn kappa_lower_advisory_only(
+  lower : Float,
+  threshold : Float,
+  kappa_upper : Float,
+) -> JudgmentAdvice {
+  let message = "κ 严格相对误差下界 \{lower.to_string()} 超过阈值 \{threshold.to_string()}（kappa_upper = \{kappa_upper.to_string()}）。advisory-only 屏障：κ 链证书尚未实现，该下界只能进入 advice，类型上不可达 Rejected；不构成终态判决。"
+  JudgmentAdvice::new(message, VerificationMethod::StrictKappaUpper)
+}
+
+///|
 fn strict_kappa_report(
   matrix : Array[Array[Float]],
   b : Array[Float],
@@ -583,21 +598,18 @@ fn strict_kappa_report(
         matrix, b, x, inverse_approx, kappa_upper,
       )
       if lower > threshold {
-        let message = "κ 严格相对误差下界 \{lower.to_string()} 超过阈值 \{threshold.to_string()}（kappa_upper = \{kappa_upper.to_string()}）。κ 链证书尚未实现，该拒绝仅作附注，不构成终态判决。"
+        let advice = kappa_lower_advisory_only(lower, threshold, kappa_upper)
         CredibilityReport::new(
           NotVerifiableFromResidual,
           residual_norm,
           relative_residual,
           estimate,
           Option::None,
-          message,
+          advice.message,
           VerificationMethod::StrictKappaUpper,
           Some(kappa_upper),
           interval_radius,
-          advice=JudgmentAdvice::new(
-            message,
-            VerificationMethod::StrictKappaUpper,
-          ),
+          advice~,
         )
       } else if upper <= threshold {
         let message = "κ 严格相对误差上界 \{upper.to_string()} 不超过阈值 \{threshold.to_string()}（kappa_upper = \{kappa_upper.to_string()}）。κ-bound 证据可由 KBoundEnclosure 嵌入既有接受证书；本路径本身仍不直接签发终态。"
