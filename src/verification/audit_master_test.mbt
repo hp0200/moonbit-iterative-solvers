@@ -17,7 +17,14 @@ priv struct AuditContradictionSummary {
 priv struct AuditKappaAcceptanceSummary {
   total : Int32
   certified : Int32
-  noted : Int32
+  kappa_terminal : Int32
+}
+
+///|
+priv struct AuditKappaRejectionSummary {
+  total : Int32
+  terminal : Int32
+  advised : Int32
 }
 
 ///|
@@ -33,9 +40,11 @@ priv struct AuditMasterResult {
   inflation : AuditInflationSummary
   contradictions : AuditContradictionSummary
   kappa_accept : AuditKappaAcceptanceSummary
+  kappa_reject : AuditKappaRejectionSummary
   acceptance_forgery_pass : Int32
   metadata_pass : Int32
   contradiction_forgery_pass : Int32
+  invariants : JtInvariantSummary
   chain_median_ratio : Double
   witness_median_ratio : Double
 }
@@ -155,18 +164,20 @@ fn audit_run_contradiction_corpus() -> AuditContradictionSummary {
       interval_max_iter=20,
       tolerance=2.0,
     )
-    if report.verdict.is_rejected() &&
+    if report.verdict.is_not_verifiable() &&
       report.used_method.label() == "IntervalNewton" {
-      total = total + 1
-      match report.certificate {
-        Option::Some(certificate) => {
-          certified = certified + 1
-          if @verification.verify_certificate(
-              certificate, matrix, rhs, candidate,
-            ) {
-            verified = verified + 1
+      match report.advice {
+        Option::Some(advice) =>
+          match advice.box_exclusion {
+            Option::Some(witness) => {
+              total = total + 1
+              certified = certified + 1
+              if witness.verify(matrix, rhs, candidate) {
+                verified = verified + 1
+              }
+            }
+            Option::None => ()
           }
-        }
         Option::None => ()
       }
     }
@@ -188,17 +199,20 @@ fn audit_run_contradiction_corpus() -> AuditContradictionSummary {
       initial_box=box,
       tolerance=1.0e-6,
     )
-    if report.verdict.is_rejected() {
-      total = total + 1
-      match report.certificate {
-        Option::Some(certificate) => {
-          certified = certified + 1
-          if @verification.verify_certificate(
-              certificate, matrix, rhs, candidate,
-            ) {
-            verified = verified + 1
+    if report.verdict.is_not_verifiable() &&
+      report.used_method.label() == "IntervalNewton" {
+      match report.advice {
+        Option::Some(advice) =>
+          match advice.box_exclusion {
+            Option::Some(witness) => {
+              total = total + 1
+              certified = certified + 1
+              if witness.verify(matrix, rhs, candidate) {
+                verified = verified + 1
+              }
+            }
+            Option::None => ()
           }
-        }
         Option::None => ()
       }
     }
@@ -207,12 +221,12 @@ fn audit_run_contradiction_corpus() -> AuditContradictionSummary {
 }
 
 ///|
-// Reuses the 30-case kappa upper-bound acceptance audit. These accepts are not
-// replayable by the minimal verifier and must stay certificate=None with a note.
+// Reuses the 30-case kappa upper-bound fixture. κ itself may only advise; any
+// final acceptance must come from the candidate enclosure certificate.
 fn audit_run_kappa_acceptance() -> AuditKappaAcceptanceSummary {
   let mut total : Int32 = 0
   let mut certified : Int32 = 0
-  let mut noted : Int32 = 0
+  let mut kappa_terminal : Int32 = 0
   for _case_index = 0; _case_index < 30; _case_index = _case_index + 1 {
     let scale : Float = 1.0e-4
     let matrix : Array[Array[Float]] = [[1.0, 0.0], [0.0, scale]]
@@ -226,18 +240,65 @@ fn audit_run_kappa_acceptance() -> AuditKappaAcceptanceSummary {
       inverse_approx=inverse,
       tolerance=1.0e-2,
     )
+    if report.used_method.label() == "StrictKappaUpper" &&
+      (
+        report.verdict.is_no_contradiction_found() ||
+        report.verdict.is_rejected()
+      ) {
+      kappa_terminal = kappa_terminal + 1
+    }
     if report.verdict.is_no_contradiction_found() {
       total = total + 1
       match report.certificate {
         Option::Some(_) => certified = certified + 1
         Option::None => ()
       }
-      if report.reason.contains("该接受结论暂不可第三方重放") {
-        noted = noted + 1
+    }
+  }
+  { total, certified, kappa_terminal, }
+}
+
+///|
+// Reuses the 30-case kappa lower-bound fixture. Until the kappa chain itself
+// is replayable, the lower-bound conclusion is advice and never a terminal.
+fn audit_run_kappa_rejection_advice() -> AuditKappaRejectionSummary {
+  let mut total : Int32 = 0
+  let mut terminal : Int32 = 0
+  let mut advised : Int32 = 0
+  for case_index = 0; case_index < 30; case_index = case_index + 1 {
+    let matrix : Array[Array[Float]] = [[1.0, 0.0], [0.0, 1.0e-4]]
+    let inverse : Array[Array[Float]] = [[1.0, 0.0], [0.0, 1.0e4]]
+    let rhs : Array[Float] = [1.0e-6, 1.0e-10]
+    let candidate : Array[Float] = [
+      0.01 + 0.002 * Float::from_int(case_index),
+      1.0e-4,
+    ]
+    let initial_box = @verification.IntervalVector::new([
+      @verification.Interval::new(2.0, 4.0),
+      @verification.Interval::new(2.0, 4.0),
+    ])
+    let report = @verification.verify_solution_with_credibility(
+      matrix,
+      rhs,
+      candidate,
+      inverse_approx=inverse,
+      initial_box~,
+      tolerance=0.2,
+    )
+    total = total + 1
+    if report.verdict.is_rejected() {
+      terminal = terminal + 1
+    } else if report.verdict.is_not_verifiable() {
+      match report.advice {
+        Some(value) =>
+          if value.message.contains("κ 链证书尚未实现") {
+            advised = advised + 1
+          }
+        None => ()
       }
     }
   }
-  { total, certified, noted, }
+  { total, terminal, advised, }
 }
 
 ///|
@@ -287,11 +348,13 @@ fn audit_run_contradiction_forgery() -> (Int32, Int32) {
 
 ///|
 fn audit_master_result() -> AuditMasterResult {
-  let audit_date = "2026-12-08"
+  let audit_date = "2026-12-10"
   let failure = fm_run_corpus(Real, "audit")
   let inflation = audit_run_inflation_corpus()
   let contradictions = audit_run_contradiction_corpus()
+  let invariants = jt_run_invariant_corpus()
   let kappa_accept = audit_run_kappa_acceptance()
+  let kappa_reject = audit_run_kappa_rejection_advice()
   let (acceptance_forgery_checked, acceptance_forgery_pass) = audit_run_acceptance_forgery()
   let (contradiction_forgery_checked, contradiction_forgery_pass) = audit_run_contradiction_forgery()
   let chain = ac_run_chain_corpus(false)
@@ -300,8 +363,6 @@ fn audit_master_result() -> AuditMasterResult {
   let accepted_certified = failure.band2_cert_ok + failure.band3_cert_ok
   let accepted_missing = failure.band2_accept_missing +
     failure.band3_accept_missing
-  let kappa_reject_certified = failure.band3_kappa_rejected -
-    failure.band3_kappa_missing_cert
   let metadata_checked = failure.band2_total * 2
   let metadata_pass = failure.band2_backend_forgery_pass +
     failure.band2_inflation_forgery_pass
@@ -374,16 +435,22 @@ fn audit_master_result() -> AuditMasterResult {
     "| 证书 | 前置下界否决 Refutation 复核 | \{failure.band1_ref_verified.to_string()}/\{failure.band1_rejected.to_string()} | failure_mode_test.mbt |\n",
   )
   rows.push(
-    "| 证书 | Newton 矛盾 Contradiction 复核 | \{contradictions.verified.to_string()}/\{contradictions.total.to_string()} | contradiction_certificate_test.mbt + certificate_coverage_test.mbt |\n",
+    "| 附注 | Newton 盒排除 witness 复核（非候选拒证） | \{contradictions.verified.to_string()}/\{contradictions.total.to_string()} | contradiction_certificate_test.mbt + certificate_coverage_test.mbt |\n",
   )
   rows.push(
     "| 证书 | 接受 Acceptance 复核 | \{accepted_certified.to_string()}/\{accepted_total.to_string()}；缺失 \{accepted_missing.to_string()} | failure_mode_test.mbt |\n",
   )
   rows.push(
-    "| 证书缺口 | κ 严格下界拒绝无证 / 点名 | \{kappa_reject_certified.to_string()}/\{failure.band3_kappa_rejected.to_string()}；缺证 \{failure.band3_kappa_missing_cert.to_string()}/\{failure.band3_kappa_rejected.to_string()} | failure_mode_test.mbt |\n",
+    "| 附注 | κ 严格下界（仅附注） | 终态 \{kappa_reject.terminal.to_string()}/\{kappa_reject.total.to_string()}；advice \{kappa_reject.advised.to_string()}/\{kappa_reject.total.to_string()} | certificate_coverage_test.mbt / audit_master_test.mbt |\n",
   )
   rows.push(
-    "| 证书缺口 | κ 严格上界接受无证 / 点名 | \{kappa_accept.certified.to_string()}/\{kappa_accept.total.to_string()}；点名 \{kappa_accept.noted.to_string()}/\{kappa_accept.total.to_string()} | certificate_coverage_test.mbt |\n",
+    "| 证书 | κ 上界附注后由膨胀接受 / 终态 κ 接受 | \{kappa_accept.certified.to_string()}/\{kappa_accept.total.to_string()}；终态 κ \{kappa_accept.kappa_terminal.to_string()}/\{kappa_accept.total.to_string()} | certificate_coverage_test.mbt |\n",
+  )
+  rows.push(
+    "| 判定类型门 | 无证终态 / 声明错位 | \{invariants.unproven_terminal.to_string()} / \{invariants.misaligned_paths.to_string()} | judgment_test.mbt |\n",
+  )
+  rows.push(
+    "| 供盒对抗 | 恶意盒 × 近真候选 / 误杀 | \{invariants.malicious_box_cases.to_string()} / \{invariants.malicious_box_false_kills.to_string()} | judgment_test.mbt |\n",
   )
   rows.push(
     "| 伪造审计 | 接受证书字段/端点/阈值/候选篡改 | \{acceptance_forgery_checked.to_string()} 例；放行 \{acceptance_forgery_pass.to_string()} | certificate_test.mbt |\n",
@@ -433,7 +500,9 @@ fn audit_master_result() -> AuditMasterResult {
     failure,
     inflation,
     contradictions,
+    invariants,
     kappa_accept,
+    kappa_reject,
     acceptance_forgery_pass,
     metadata_pass,
     contradiction_forgery_pass,
@@ -472,8 +541,14 @@ test "audit master emits the complete evidence table" {
   assert_eq(accepted_missing, 0)
   assert_eq(result.contradictions.certified, result.contradictions.total)
   assert_eq(result.contradictions.verified, result.contradictions.total)
-  assert_eq(result.kappa_accept.certified, 0)
-  assert_eq(result.kappa_accept.noted, result.kappa_accept.total)
+  assert_eq(result.kappa_accept.certified, result.kappa_accept.total)
+  assert_eq(result.kappa_accept.kappa_terminal, 0)
+  assert_eq(result.kappa_reject.terminal, 0)
+  assert_eq(result.kappa_reject.advised, result.kappa_reject.total)
+  assert_eq(result.invariants.unproven_terminal, 0)
+  assert_eq(result.invariants.misaligned_paths, 0)
+  assert_eq(result.invariants.malicious_box_false_kills, 0)
+  assert_true(result.invariants.malicious_box_cases >= 240)
   assert_eq(result.acceptance_forgery_pass, 0)
   assert_eq(result.metadata_pass, 0)
   assert_eq(result.contradiction_forgery_pass, 0)
