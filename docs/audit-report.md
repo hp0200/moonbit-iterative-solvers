@@ -139,9 +139,9 @@
 | 形式化 | mul_direct_2sym | 2 goals proved | cd proofs/affine && moon prove src/mul_direct_2sym --why3-config why3.conf（probe 命令；不进生产 CI） | proofs/affine/src/mul_direct_2sym |
 | 形式化 | hull_safe | 2 goals proved | cd proofs/affine && moon prove src/hull_safe --why3-config why3.conf（probe 命令；不进生产 CI） | proofs/affine/src/hull_safe |
 | 形式化 | residual_margin | 2 goals proved | cd proofs/affine && moon prove src/residual_margin --why3-config why3.conf（probe 命令；不进生产 CI） | proofs/affine/src/residual_margin |
-| 形式化 | 合计 | 21 goals proved | cd proofs/affine && moon prove（probe 命令；不进生产 CI） | proofs/affine |
-| 形式化 | 负对照 | 7 条 cannot prove（timeout 级）；赋值级重放 7/7 | `moon test src/verification/negative_controls_test.mbt --no-parallelize --filter 'NC*'`；Z3 probe 不进 CI | proofs/affine/src/neg_* / negative_controls_test.mbt |
-| 形式化 | lim_shared_2sym 归档 | 0/2 proved（timeout 级）；1 符号收缩重试 2/2 proved | cd proofs/affine && moon prove src/lim_shared_2sym --why3-config why3.conf（probe 命令；不进生产 CI） | proofs/affine/src/lim_shared_* |
+| 形式化 | 合计 | 21 goals proved | cd proofs/affine && 逐包执行 8 条 moon prove src/<package> --why3-config why3.conf（probe 命令；不进生产 CI；合计=上方各包 goals 之和） | proofs/affine |
+| 形式化 | 负对照 | 7 条 cannot prove（timeout 级）；赋值级重放 7/7 | cd proofs/affine && 逐包执行 moon prove src/neg_* --why3-config why3.conf（probe 命令；不进生产 CI）；赋值级重放=`moon test src/verification/negative_controls_test.mbt --no-parallelize --filter 'NC*'` | proofs/affine/src/neg_* / negative_controls_test.mbt |
+| 形式化 | lim_shared_2sym 归档 | 0/2 proved（timeout 级）；1 符号收缩重试 2/2 proved | cd proofs/affine && moon prove src/lim_shared_2sym --why3-config why3.conf；moon prove src/lim_shared_1sym --why3-config why3.conf（probe 命令；不进生产 CI） | proofs/affine/src/lim_shared_* |
 | 成本 | 近真档膨胀次数（平均 / 中位） | 34.37143 / 32 | `moon test src/verification/audit_master_test.mbt --no-parallelize --filter 'audit master emits*'`；seeds 0..9 per mode/band | failure_mode_test.mbt |
 | 松紧 | 近真档 bound/true 中位数 | 1.0034926 | `moon test src/verification/audit_master_test.mbt --no-parallelize --filter 'audit master emits*'`；seeds 0..9 per mode/band | failure_mode_test.mbt |
 | 松紧 | 链式仿射/朴素宽度比中位数 | 0.7103449858466834 | `moon test src/verification/affine_chain_test.mbt --no-parallelize --filter 'affine chains*'`；seed=20261210 | affine_chain_test.mbt |
@@ -307,6 +307,21 @@ moon prove src/mul_box --why3-config why3.conf
 moon prove src/mul_direct_2sym --why3-config why3.conf
 moon prove src/hull_safe --why3-config why3.conf
 moon prove src/residual_margin --why3-config why3.conf
+```
+
+负对照（必须 cannot prove / timeout）与 `lim_shared_*` 归档命令：
+
+```bash
+cd proofs/affine
+moon prove src/neg_radius --why3-config why3.conf
+moon prove src/neg_add_radius --why3-config why3.conf
+moon prove src/neg_add_box --why3-config why3.conf
+moon prove src/neg_mul_box --why3-config why3.conf
+moon prove src/neg_hull_radius --why3-config why3.conf
+moon prove src/neg_residual_margin --why3-config why3.conf
+moon prove src/neg_clip_shrink --why3-config why3.conf
+moon prove src/lim_shared_2sym --why3-config why3.conf
+moon prove src/lim_shared_1sym --why3-config why3.conf
 ```
 
 负对照与 `lim_shared_*` 的原文、超时归档与模型边界见

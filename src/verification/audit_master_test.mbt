@@ -571,13 +571,13 @@ fn audit_master_result() -> AuditMasterResult {
     )
   }
   rows.push(
-    "| 形式化 | 合计 | \{formal_total.to_string()} goals proved | cd proofs/affine && moon prove（probe 命令；不进生产 CI） | proofs/affine |\n",
+    "| 形式化 | 合计 | \{formal_total.to_string()} goals proved | cd proofs/affine && 逐包执行 8 条 moon prove src/<package> --why3-config why3.conf（probe 命令；不进生产 CI；合计=上方各包 goals 之和） | proofs/affine |\n",
   )
   rows.push(
-    "| 形式化 | 负对照 | \{negative_controls.length().to_string()} 条 cannot prove（timeout 级）；赋值级重放 \{proof_negative_controls_replayable.to_string()}/\{proof_nc_controls.length().to_string()} | \{nc_cmd}；Z3 probe 不进 CI | proofs/affine/src/neg_* / negative_controls_test.mbt |\n",
+    "| 形式化 | 负对照 | \{negative_controls.length().to_string()} 条 cannot prove（timeout 级）；赋值级重放 \{proof_negative_controls_replayable.to_string()}/\{proof_nc_controls.length().to_string()} | cd proofs/affine && 逐包执行 moon prove src/neg_* --why3-config why3.conf（probe 命令；不进生产 CI）；赋值级重放=\{nc_cmd} | proofs/affine/src/neg_* / negative_controls_test.mbt |\n",
   )
   rows.push(
-    "| 形式化 | lim_shared_2sym 归档 | \{lim_shared_2sym_proved.length().to_string()}/\{lim_shared_2sym_goals.length().to_string()} proved（timeout 级）；1 符号收缩重试 \{lim_shared_1sym_proved.length().to_string()}/\{lim_shared_1sym_goals.length().to_string()} proved | cd proofs/affine && moon prove src/lim_shared_2sym --why3-config why3.conf（probe 命令；不进生产 CI） | proofs/affine/src/lim_shared_* |\n",
+    "| 形式化 | lim_shared_2sym 归档 | \{lim_shared_2sym_proved.length().to_string()}/\{lim_shared_2sym_goals.length().to_string()} proved（timeout 级）；1 符号收缩重试 \{lim_shared_1sym_proved.length().to_string()}/\{lim_shared_1sym_goals.length().to_string()} proved | cd proofs/affine && moon prove src/lim_shared_2sym --why3-config why3.conf；moon prove src/lim_shared_1sym --why3-config why3.conf（probe 命令；不进生产 CI） | proofs/affine/src/lim_shared_* |\n",
   )
   rows.push(
     "| 成本 | 近真档膨胀次数（平均 / 中位） | \{audit_optional_float(average_inflation)} / \{audit_optional_float(failure.band2_inflation_median)} | \{audit_cmd}；seeds 0..9 per mode/band | failure_mode_test.mbt |\n",
