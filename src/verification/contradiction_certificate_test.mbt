@@ -77,7 +77,7 @@ fn contradiction_box_midpoint(
 }
 
 ///|
-test "newton contradiction rejections carry replayable certificates" {
+test "newton box contradictions are advice-only box witnesses" {
   let diagonals : Array[Array[Float]] = [
     [1.0, 2.0],
     [1.0, 2.0],
@@ -95,7 +95,7 @@ test "newton contradiction rejections carry replayable certificates" {
   let holes : Array[Int32] = [0, 1, 0, 1, 0, 1, 2, 0, 2, 1, 0, 3]
   let exact_values : Array[Float] = [-1.0, 0.5, 2.0, -0.25]
   let mut contradictions : Int32 = 0
-  let mut certified : Int32 = 0
+  let mut advised : Int32 = 0
   let mut verified : Int32 = 0
   for case_index = 0
       case_index < diagonals.length()
@@ -120,28 +120,32 @@ test "newton contradiction rejections carry replayable certificates" {
       interval_max_iter=20,
       tolerance=2.0,
     )
-    if report.verdict.is_rejected() &&
-      report.used_method.label() == "IntervalNewton" {
+    if report.verdict.is_rejected() {
       contradictions = contradictions + 1
-      match report.certificate {
-        Some(certificate) => {
-          certified = certified + 1
-          if @verification.verify_certificate(
-              certificate, matrix, rhs, candidate,
-            ) {
-            verified = verified + 1
+    }
+    if report.verdict.is_not_verifiable() &&
+      report.used_method.label() == "IntervalNewton" {
+      match report.advice {
+        Some(value) =>
+          match value.box_exclusion {
+            Some(witness) => {
+              advised = advised + 1
+              if witness.verify(matrix, rhs, candidate) {
+                verified = verified + 1
+              }
+            }
+            None => ()
           }
-        }
         None => ()
       }
     }
   }
   println(
-    "contradiction certificate audit: contradictions=\{contradictions.to_string()} certified=\{certified.to_string()} verified=\{verified.to_string()}",
+    "contradiction advice audit: terminal_rejections=\{contradictions.to_string()} advised=\{advised.to_string()} verified=\{verified.to_string()}",
   )
-  assert_eq(contradictions, diagonals.length())
-  assert_eq(certified, contradictions)
-  assert_eq(verified, contradictions)
+  assert_eq(contradictions, 0)
+  assert_eq(advised, diagonals.length())
+  assert_eq(verified, advised)
 }
 
 ///|
