@@ -18,6 +18,9 @@ priv struct AuditKappaAcceptanceSummary {
   total : Int32
   certified : Int32
   kappa_terminal : Int32
+  kappa_bound_certified : Int32
+  naive_consistent : Int32
+  naive_priority_downgrades : Int32
 }
 
 ///|
@@ -25,6 +28,7 @@ priv struct AuditKappaRejectionSummary {
   total : Int32
   terminal : Int32
   advised : Int32
+  certificate_none : Int32
 }
 
 ///|
@@ -53,6 +57,10 @@ priv struct AuditMasterResult {
   contradictions : AuditContradictionSummary
   kappa_accept : AuditKappaAcceptanceSummary
   kappa_reject : AuditKappaRejectionSummary
+  kappa_boundary : KappaBoundarySummary
+  kappa_negative_total : Int32
+  kappa_negative_replayable : Int32
+  kappa_corpus : CorpusKappaSummary
   acceptance_forgery_pass : Int32
   metadata_pass : Int32
   contradiction_forgery_pass : Int32
@@ -241,6 +249,9 @@ fn audit_run_kappa_acceptance() -> AuditKappaAcceptanceSummary {
   let mut total : Int32 = 0
   let mut certified : Int32 = 0
   let mut kappa_terminal : Int32 = 0
+  let mut kappa_bound_certified : Int32 = 0
+  let mut naive_consistent : Int32 = 0
+  let mut naive_priority_downgrades : Int32 = 0
   for _case_index = 0; _case_index < 30; _case_index = _case_index + 1 {
     let scale : Float = 1.0e-4
     let matrix : Array[Array[Float]] = [[1.0, 0.0], [0.0, scale]]
@@ -254,6 +265,9 @@ fn audit_run_kappa_acceptance() -> AuditKappaAcceptanceSummary {
       inverse_approx=inverse,
       tolerance=1.0e-2,
     )
+    let direct_kappa = @verification.KBoundEnclosureCertificate::issue(
+      matrix, rhs, exact, inverse, 1.0e-2,
+    )
     if report.used_method.label() == "StrictKappaUpper" &&
       (
         report.verdict.is_no_contradiction_found() ||
@@ -264,12 +278,49 @@ fn audit_run_kappa_acceptance() -> AuditKappaAcceptanceSummary {
     if report.verdict.is_no_contradiction_found() {
       total = total + 1
       match report.certificate {
+        Option::Some(@verification.CredibilityCertificate::Acceptance(value)) => {
+          certified = certified + 1
+          match value.kappa_bound {
+            Option::Some(_) => {
+              kappa_bound_certified = kappa_bound_certified + 1
+              if @verification.verify_certificate(
+                  @verification.CredibilityCertificate::Acceptance(value),
+                  matrix,
+                  rhs,
+                  exact,
+                ) {
+                naive_consistent = naive_consistent + 1
+              }
+            }
+            Option::None => ()
+          }
+        }
         Option::Some(_) => certified = certified + 1
         Option::None => ()
       }
     }
+    match direct_kappa {
+      Option::Some(_) => {
+        let report_has_kappa = match report.certificate {
+          Option::Some(@verification.CredibilityCertificate::Acceptance(value)) =>
+            value.kappa_bound is Some(_)
+          _ => false
+        }
+        if !report_has_kappa {
+          naive_priority_downgrades = naive_priority_downgrades + 1
+        }
+      }
+      Option::None => ()
+    }
   }
-  { total, certified, kappa_terminal, }
+  {
+    total,
+    certified,
+    kappa_terminal,
+    kappa_bound_certified,
+    naive_consistent,
+    naive_priority_downgrades,
+  }
 }
 
 ///|
@@ -279,6 +330,7 @@ fn audit_run_kappa_rejection_advice() -> AuditKappaRejectionSummary {
   let mut total : Int32 = 0
   let mut terminal : Int32 = 0
   let mut advised : Int32 = 0
+  let mut certificate_none : Int32 = 0
   for case_index = 0; case_index < 30; case_index = case_index + 1 {
     let matrix : Array[Array[Float]] = [[1.0, 0.0], [0.0, 1.0e-4]]
     let inverse : Array[Array[Float]] = [[1.0, 0.0], [0.0, 1.0e4]]
@@ -310,9 +362,12 @@ fn audit_run_kappa_rejection_advice() -> AuditKappaRejectionSummary {
           }
         None => ()
       }
+      if report.certificate is None {
+        certificate_none = certificate_none + 1
+      }
     }
   }
-  { total, terminal, advised, }
+  { total, terminal, advised, certificate_none, }
 }
 
 ///|
@@ -369,6 +424,17 @@ fn audit_master_result() -> AuditMasterResult {
   let invariants = jt_run_invariant_corpus()
   let kappa_accept = audit_run_kappa_acceptance()
   let kappa_reject = audit_run_kappa_rejection_advice()
+  let kappa_boundary = kappa_boundary_probe()
+  let kappa_nc_controls = kappa_negative_controls()
+  let mut kappa_negative_replayable : Int32 = 0
+  for control in kappa_nc_controls {
+    if control.assignment != "" &&
+      control.attacked_invariant_breaks &&
+      control.corrected_path_sound {
+      kappa_negative_replayable = kappa_negative_replayable + 1
+    }
+  }
+  let kappa_corpus = corpus_kappa_singular(2026121002, 240)
   let (acceptance_forgery_checked, acceptance_forgery_pass) = audit_run_acceptance_forgery()
   let (contradiction_forgery_checked, contradiction_forgery_pass) = audit_run_contradiction_forgery()
   let chain = ac_run_chain_corpus(false)
@@ -509,10 +575,22 @@ fn audit_master_result() -> AuditMasterResult {
     "| 证书 | 接受 Acceptance 复核 | \{accepted_certified.to_string()}/\{accepted_total.to_string()}；缺失 \{accepted_missing.to_string()} | \{audit_cmd}；seeds 0..9 per mode/band | failure_mode_test.mbt |\n",
   )
   rows.push(
-    "| 附注 | κ 严格下界（仅附注） | 终态 \{kappa_reject.terminal.to_string()}/\{kappa_reject.total.to_string()}；advice \{kappa_reject.advised.to_string()}/\{kappa_reject.total.to_string()} | \{audit_cmd}；固定构造审计（无 RNG 种子） | certificate_coverage_test.mbt / audit_master_test.mbt |\n",
+    "| 附注 | κ 严格下界（advisory-only，拒绝路径=0） | 终态 \{kappa_reject.terminal.to_string()}/\{kappa_reject.total.to_string()}；advice \{kappa_reject.advised.to_string()}/\{kappa_reject.total.to_string()}；certificate=None \{kappa_reject.certificate_none.to_string()}/\{kappa_reject.total.to_string()} | \{audit_cmd}；固定构造审计（无 RNG 种子） | certificate_coverage_test.mbt / audit_master_test.mbt |\n",
   )
   rows.push(
-    "| 证书 | κ 上界附注后由膨胀接受 / 终态 κ 接受 | \{kappa_accept.certified.to_string()}/\{kappa_accept.total.to_string()}；终态 κ \{kappa_accept.kappa_terminal.to_string()}/\{kappa_accept.total.to_string()} | \{audit_cmd}；固定构造审计（无 RNG 种子） | certificate_coverage_test.mbt |\n",
+    "| 证书 | κ 上界带证接受（KBoundEnclosure） | 接受证书 \{kappa_accept.certified.to_string()}/\{kappa_accept.total.to_string()}；κ-bound \{kappa_accept.kappa_bound_certified.to_string()}/\{kappa_accept.total.to_string()}；naive 一致 \{kappa_accept.naive_consistent.to_string()}/\{kappa_accept.total.to_string()}；以 naive 为准降级 \{kappa_accept.naive_priority_downgrades.to_string()} | \{audit_cmd}；固定构造审计（无 RNG 种子） | certificate_coverage_test.mbt / audit_master_test.mbt |\n",
+  )
+  rows.push(
+    "| κ 边界穷举 | κ̄=0/有限/±inf/nan；Neumann 不收敛；逆算子奇异；溢出 | checked=\{kappa_boundary.checked.to_string()}；violations=\{kappa_boundary.violations.to_string()} | \{audit_cmd} 或 `moon test src/verification/kappa_boundary_test.mbt --no-parallelize --filter 'WP-I kappa boundary*'` | kappa_boundary_test.mbt |\n",
+  )
+  rows.push(
+    "| κ 负对照 | 反例级赋值给出 | \{kappa_negative_replayable.to_string()}/\{kappa_nc_controls.length().to_string()}（乘积溢出/贴边、Neumann 不收敛、逆算子奇异、κ 下界误用） | `moon test src/verification/kappa_boundary_test.mbt --no-parallelize --filter 'WP-I kappa negative*'` | kappa_boundary_test.mbt |\n",
+  )
+  rows.push(
+    "| 语料族 | κ 奇异/不收敛 | samples=\{kappa_corpus.samples.to_string()}；invalid=\{kappa_corpus.invalid_cases.to_string()}；invalid_certificates=\{kappa_corpus.invalid_bound_issued.to_string()}；unsafe_accepts=\{kappa_corpus.unsafe_accepts.to_string()} | \{registry_cmd}；seed=2026121002；nightly=\{nightly_cmd} | corpus_registry_test.mbt / .github/workflows/nightly.yml |\n",
+  )
+  rows.push(
+    "| 语料族 | κ 奇异/不收敛首例赋值 | \{kappa_corpus.first_assignment} | \{registry_cmd}；seed=2026121002 | corpus_registry_test.mbt |\n",
   )
   rows.push(
     "| 无证终态 | unproven_terminal | \{invariants.unproven_terminal.to_string()}/\{invariants.cases.to_string()} | \{audit_cmd}；judgment 480 例固定语料（无 RNG 种子） | judgment_test.mbt |\n",
@@ -622,6 +700,10 @@ fn audit_master_result() -> AuditMasterResult {
     invariants,
     kappa_accept,
     kappa_reject,
+    kappa_boundary,
+    kappa_negative_total: kappa_nc_controls.length(),
+    kappa_negative_replayable,
+    kappa_corpus,
     acceptance_forgery_pass,
     metadata_pass,
     contradiction_forgery_pass,
@@ -664,8 +746,26 @@ test "audit master emits the complete evidence table" {
   assert_eq(result.contradictions.verified, result.contradictions.total)
   assert_eq(result.kappa_accept.certified, result.kappa_accept.total)
   assert_eq(result.kappa_accept.kappa_terminal, 0)
+  assert_eq(
+    result.kappa_accept.kappa_bound_certified,
+    result.kappa_accept.total,
+  )
+  assert_eq(result.kappa_accept.naive_consistent, result.kappa_accept.total)
+  assert_eq(result.kappa_accept.naive_priority_downgrades, 0)
   assert_eq(result.kappa_reject.terminal, 0)
   assert_eq(result.kappa_reject.advised, result.kappa_reject.total)
+  assert_eq(result.kappa_reject.certificate_none, result.kappa_reject.total)
+  assert_eq(result.kappa_boundary.violations, 0)
+  assert_true(result.kappa_boundary.checked >= 8)
+  assert_eq(result.kappa_negative_total, 4)
+  assert_eq(result.kappa_negative_replayable, 4)
+  assert_eq(result.kappa_corpus.samples, 240)
+  assert_eq(result.kappa_corpus.invalid_bound_issued, 0)
+  assert_eq(result.kappa_corpus.unsafe_accepts, 0)
+  assert_eq(
+    result.kappa_corpus.replayable_assignments,
+    result.kappa_corpus.samples,
+  )
   assert_eq(result.invariants.unproven_terminal, 0)
   assert_eq(result.invariants.misaligned_paths, 0)
   assert_eq(result.invariants.malicious_box_false_kills, 0)
@@ -730,6 +830,17 @@ test "audit table rows carry replay commands and are idempotent" {
   assert_true(report.contains("| 证书-结论错位 | misaligned_paths"))
   assert_true(report.contains("| 语料族 | 调用方对抗"))
   assert_true(report.contains("| 语料族 | 相关符号"))
+  assert_true(
+    report.contains(
+      "| 附注 | κ 严格下界（advisory-only，拒绝路径=0）",
+    ),
+  )
+  assert_true(
+    report.contains("| 证书 | κ 上界带证接受（KBoundEnclosure）"),
+  )
+  assert_true(report.contains("| κ 边界穷举 |"))
+  assert_true(report.contains("| κ 负对照 |"))
+  assert_true(report.contains("| 语料族 | κ 奇异/不收敛"))
   assert_true(report.contains("| B5 旧命中回归 | frozen_outside=false"))
   assert_eq(first.rows.length(), second.rows.length())
   for i = 0; i < first.rows.length(); i = i + 1 {

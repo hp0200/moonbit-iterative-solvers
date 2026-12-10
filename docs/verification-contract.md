@@ -190,8 +190,9 @@ r_(n+1) = next_up(next_up(r_n * (1 + eps_inf)) + delta0)
 - Krawczyk / 自认证膨胀的 `ProvenBounded(B)` 计算候选端点上界
   `U_enclosure(x_hat)`。只有 `U_enclosure(x_hat) <= epsilon` 且固定 naive 重放成功时，
   才签发 `EnclosureCertificate`。认证框是否包含候选只影响迭代入口，不是接受条件。
-- κ 严格上界、κ 严格下界与调用方盒矛盾都不是终态证明来源：κ 链证书尚未实现，盒矛盾
-  只证明盒内无解。它们一律保留为 `NotVerifiable` + `advice`。
+- κ 下界与调用方盒矛盾不是终态证明来源：κ 下界只进入 `advice`，类型上不可达 `Rejected`；
+  盒矛盾只证明盒内无解。κ 上界以 `KBoundEnclosure` 证据嵌入已接受的
+  `EnclosureCertificate`，并须通过 naive 接受重放；它不是第三终态通道。
 - 默认判决链固定为 naive 重放 + 区间残差。affine 后端整体退出判决链，只能用于审计；
   B5 冻结反例已修复到 10^7 采样 0 命中，但按 P2 红线仍只能作为 advisory，不得产生
   新的无证终态。仿射与 naive 不一致时以 naive 重放为准并记入审计。
@@ -218,6 +219,9 @@ r_(n+1) = next_up(next_up(r_n * (1 + eps_inf)) + delta0)
   `next_up(1 + gamma_n)`，其中 `gamma_n = n*u/(1-n*u)`、`u = 2^-24`，`n` 由求和项数
   推导。该余量使残差吸收对精确 Double 参照不再低估；它不是手调常数，也不改变
   `r_lower` 的区间残差证书链。
+- **κ-bound 证书**：κ 上界只作为 `KBoundEnclosure` 证据嵌入已接受的
+  `EnclosureCertificate`；签发与复核都重放 fixed-naive 接受包围。κ 下界只进入
+  `JudgmentAdvice`，类型上不可达 `Rejected`。独立 κ 下界链证书不在本阶段范围内。
 - **证明对象**：`proofs/affine` 证明的是无舍入、有界维度整数骨架（hull 端点覆盖与
   gamma 余量因子），不是生产 Float/IEEE-754 实现的完整形式化证明。生产实现由采样、
   链式语料、负对照和审计计数覆盖；模型与实现的对应关系仍是后续工作。
@@ -240,8 +244,8 @@ NotVerifiable(advice)               不形成终态
 | --- | --- | --- | --- | ---: |
 | 前置区间残差下界否决 | `Rejected` | `RefutationCertificate` | 失败模式明显档 | 70 / 70 |
 | 候选包围 / 自认证膨胀接受 | `Accepted` | `EnclosureCertificate` | 失败模式近真 70 + 中间 50 | 120 / 120 |
-| κ 严格下界（第二道） | 无终态 | 无（advice） | 构造审计 30 | 终态拒绝 0；advice 30 |
-| κ 严格上界 | 无终态 | 无（advice） | 构造审计 30 | 终态接受 0；随后 Enclosure 30 / 30 |
+| κ 严格下界（第二道） | 无终态 | 无（`certificate=None` + advice） | 构造审计 30 | 终态拒绝 0；advice 30 / 30 |
+| κ 严格上界（接受侧） | `Accepted` 由既有 Enclosure 承载 | `KBoundEnclosure` 证据嵌入 `EnclosureCertificate`，naive 重放 | 构造审计 30 | κ-bound 30 / 30；naive 一致 30 / 30；降级 0 |
 | 调用方盒 Newton 矛盾 | 无终态 | `BoxExclusionWitness` | 构造审计 30 + 12 | 附注见证 42 / 42 |
 | 无证终态不变量 | — | — | `judge` 480 例 | 0 / 480 |
 | 声明错位不变量 | — | — | `judge` 480 例 | 0 / 480 |

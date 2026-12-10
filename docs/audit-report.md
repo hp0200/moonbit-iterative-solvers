@@ -1,7 +1,7 @@
 # Numerical Credibility Audit
 
 - Generator: `src/verification/audit_master_test.mbt`
-- Generator commit: `4a0ba01`
+- Generator commit: `e97cab0`
 - Capture command: `moon test src/verification/audit_master_test.mbt --no-parallelize --filter 'audit master emits*'`
 - Date: 2026-12-10
 - Toolchain: MoonBit `0.10.19+bee578715`（CI 同款）
@@ -10,7 +10,7 @@
 ```markdown 代码块逐字来自生成器标准输出；所有数字都是测试运行时计数器变量，
 没有手填常量。生成器连续两次运行的每一行相等（测试
 `audit table rows carry replay commands and are idempotent` 断言
-`AUDIT-TABLE idempotent_rows=96` 并逐行比较）。
+`AUDIT-TABLE idempotent_rows=100` 并逐行比较）。
 
 ## 口径声明
 
@@ -24,7 +24,7 @@
 - `Accepted`（适配层写作 `NoContradictionFound`）：候选端点包围证书重放成功且
   `U_enclosure(x̂) ≤ tol`。
 - `NotVerifiable`：上述两个终态都不成立；包括证书不可用、输入无效、advisory-only
-  路径、κ 链证书尚未实现的路径。
+  路径、κ 下界链证书尚未实现或 κ 上界证据未通过 naive 重放的路径。
 
 在 `judge` 类型层，`Rejected` 与 `Accepted` 都只能是 `Proven(Proof)`；
 `NotVerifiable` 永不携带证书。没有“无证书的终态”。
@@ -50,7 +50,8 @@
   的上下界分别用它们收口。溢出、NaN、空区间、非有限端点一律失败关闭为
   `Err(InvalidInterval)` 或 `NotVerifiable`，不得静默吞掉。
 - `advisory-only`：只作附注，不产生终态、不签发候选级证书。affine 后端、κ 严格
-  下界、κ 严格上界、调用方盒矛盾均为 advisory-only；证明链固定 naive 重放。
+  下界、调用方盒矛盾均为 advisory-only。**κ 上界已带证 / κ 下界仍 advisory-only**：
+  κ 上界以 `KBoundEnclosure` 证据嵌入既有 naive 接受证书并交叉核验；证明链固定 naive 重放。
 - `naive sound hull`：当仿射乘积结果未包含于 naive 区间乘积时，回退到 naive 区间
   乘积。它是已证超集，只能放宽，不能向内裁掉真值。旧的交集内缩 clip 已禁用。
 - `fallback_active`：按运算次数计数的回退激活数；每次 product/power 运算命中
@@ -74,7 +75,7 @@
 - `misaligned_paths`：终态证书声明与结论语义不一致的例数；必须为 0。
 - `恶意供盒`：调用方提供的 `initial_box` 包含候选但不含真解。盒矛盾只作 advice，
   不构成候选拒绝；`误杀=0` 表示没有近真候选因盒被 `Rejected`。
-- 证书类型：拒绝=`RefutationCertificate`；接受=`EnclosureCertificate`；
+- 证书类型：拒绝=`RefutationCertificate`；接受=`EnclosureCertificate`（可嵌入 `KBoundEnclosure` 证据）；
   盒矛盾=`BoxExclusionWitness`（非候选拒证）。`NotVerifiable`/advice 路径
   `certificate=None`，并在 reason 中点名路径。
 
@@ -95,7 +96,7 @@
 ### 数字口径
 
 本表数字为 2026-12-10 的一次确定性运行输出，生成命令与种子随附。连续两次运行
-表逐行一致（`AUDIT-TABLE idempotent_rows=96`）。若表与测试输出冲突，以测试输出
+表逐行一致（`AUDIT-TABLE idempotent_rows=100`）。若表与测试输出冲突，以测试输出
 为准并改表，不改测试期望。
 
 ## 机器生成表
@@ -112,8 +113,12 @@
 | 证书 | 前置下界否决 Refutation 复核 | 70/70 | `moon test src/verification/audit_master_test.mbt --no-parallelize --filter 'audit master emits*'`；seeds 0..9 per mode/band | failure_mode_test.mbt |
 | 附注 | Newton 盒排除 witness 复核（非候选拒证） | 42/42 | `moon test src/verification/audit_master_test.mbt --no-parallelize --filter 'audit master emits*'`；固定构造审计（无 RNG 种子） | contradiction_certificate_test.mbt + certificate_coverage_test.mbt |
 | 证书 | 接受 Acceptance 复核 | 120/120；缺失 0 | `moon test src/verification/audit_master_test.mbt --no-parallelize --filter 'audit master emits*'`；seeds 0..9 per mode/band | failure_mode_test.mbt |
-| 附注 | κ 严格下界（仅附注） | 终态 0/30；advice 30/30 | `moon test src/verification/audit_master_test.mbt --no-parallelize --filter 'audit master emits*'`；固定构造审计（无 RNG 种子） | certificate_coverage_test.mbt / audit_master_test.mbt |
-| 证书 | κ 上界附注后由膨胀接受 / 终态 κ 接受 | 30/30；终态 κ 0/30 | `moon test src/verification/audit_master_test.mbt --no-parallelize --filter 'audit master emits*'`；固定构造审计（无 RNG 种子） | certificate_coverage_test.mbt |
+| 附注 | κ 严格下界（advisory-only，拒绝路径=0） | 终态 0/30；advice 30/30；certificate=None 30/30 | `moon test src/verification/audit_master_test.mbt --no-parallelize --filter 'audit master emits*'`；固定构造审计（无 RNG 种子） | certificate_coverage_test.mbt / audit_master_test.mbt |
+| 证书 | κ 上界带证接受（KBoundEnclosure） | 接受证书 30/30；κ-bound 30/30；naive 一致 30/30；以 naive 为准降级 0 | `moon test src/verification/audit_master_test.mbt --no-parallelize --filter 'audit master emits*'`；固定构造审计（无 RNG 种子） | certificate_coverage_test.mbt / audit_master_test.mbt |
+| κ 边界穷举 | κ̄=0/有限/±inf/nan；Neumann 不收敛；逆算子奇异；溢出 | checked=8；violations=0 | `moon test src/verification/audit_master_test.mbt --no-parallelize --filter 'audit master emits*'` 或 `moon test src/verification/kappa_boundary_test.mbt --no-parallelize --filter 'WP-I kappa boundary*'` | kappa_boundary_test.mbt |
+| κ 负对照 | 反例级赋值给出 | 4/4（乘积溢出/贴边、Neumann 不收敛、逆算子奇异、κ 下界误用） | `moon test src/verification/kappa_boundary_test.mbt --no-parallelize --filter 'WP-I kappa negative*'` | kappa_boundary_test.mbt |
+| 语料族 | κ 奇异/不收敛 | samples=240；invalid=160；invalid_certificates=0；unsafe_accepts=0 | `moon test src/verification/corpus_registry_test.mbt --no-parallelize --filter 'RA corpus registry*'`；seed=2026121002；nightly=`moon test src/verification/corpus_registry_test.mbt --include-skipped --no-parallelize --filter 'Nightly*'` | corpus_registry_test.mbt / .github/workflows/nightly.yml |
+| 语料族 | κ 奇异/不收敛首例赋值 | seed=2026121002 index=0 mode=1 A=[[1,0];[0,1]] b=[1,2] x_hat=[1.0001,2] inverse=[[0,0];[0,0]] invalid=true | `moon test src/verification/corpus_registry_test.mbt --no-parallelize --filter 'RA corpus registry*'`；seed=2026121002 | corpus_registry_test.mbt |
 | 无证终态 | unproven_terminal | 0/480 | `moon test src/verification/audit_master_test.mbt --no-parallelize --filter 'audit master emits*'`；judgment 480 例固定语料（无 RNG 种子） | judgment_test.mbt |
 | 证书-结论错位 | misaligned_paths | 0/480 | `moon test src/verification/audit_master_test.mbt --no-parallelize --filter 'audit master emits*'`；judgment 480 例固定语料（无 RNG 种子） | judgment_test.mbt |
 | 恶意供盒 × 近真候选 | malicious_box | 240 / 误杀 0 | `moon test src/verification/corpus_registry_test.mbt --no-parallelize --filter 'RA corpus registry*'`；seed=2026121001 | corpus_registry_test.mbt / judgment_test.mbt |
@@ -222,9 +227,9 @@ moon test src/verification/audit_master_test.mbt --no-parallelize --filter 'audi
 ```
 
 确定性断言：连续两次运行的行逐行相等；测试输出
-`AUDIT-TABLE idempotent_rows=96`。
+`AUDIT-TABLE idempotent_rows=100`。
 
-### B. 语料两族（固定种子 CI 锚点）
+### B. 语料三族（固定种子 CI 锚点）
 
 ```bash
 moon test src/verification/corpus_registry_test.mbt --no-parallelize --filter 'RA corpus registry*'
@@ -235,12 +240,14 @@ moon test src/verification/corpus_registry_test.mbt --no-parallelize --filter 'R
 - `caller-adversarial`：`2026121001`，240 例。
 - `related-symbols` product：`2026120905`，1000 structures × 10000 samples。
 - `related-symbols` power：`2026121001`，200 structures × 100 samples × 最多 5 次幂。
+- `kappa-singular`：`2026121002`，240 例；其中 160 例为 `||I-A R|| >= 1`。
 
 锚点原文：
 
 ```text
 CORPUS caller seed=2026121001 cases=240 false_kills=0 assignments=240
 CORPUS related product=10000000/0 power=100000/0 fallback=1779
+CORPUS kappa seed=2026121002 samples=240 invalid=160 invalid_certificates=0 unsafe_accepts=0 assignments=240
 ```
 
 Nightly 全量入口（不在生产 CI 内定时执行）：
@@ -333,8 +340,9 @@ moon prove src/lim_shared_1sym --why3-config why3.conf
 
 - 溢出、NaN、空区间、非有限端点一律失败关闭；不静默传播。
 - affine 后端 advisory-only；与 naive 不一致时以 naive 重放为准。
-- κ 严格下界与 κ 严格上界当前无证书，保持 `NotVerifiable` + advice；κ 链证书是
-  下一阶段工作。
+- κ 严格下界仍为 `certificate=None` + advice，拒绝路径恒为 0；κ 严格上界现签发
+  `KBoundEnclosure` 证据，但该证据嵌在既有接受证书内，并须通过 naive 接受重放；
+  κ 下界的独立链证书仍是后续工作。
 - 形式化证明对象是整数骨架，不是生产 Float 实现；模型与实现的对应关系仍是后续
   工作。
 - Z3 负对照为 timeout 级；7 条 proof 负对照已另有赋值级重放，但 Z3 本身仍可能

@@ -21,8 +21,8 @@ if ($LASTEXITCODE -ne 0) { throw "judgment anchors failed" }
 ```
 
 期望关键字：`unproven_terminal=0`、`misaligned_paths=0`。审计锚点：
-`docs/audit-report.md:117`（`unproven_terminal` 0/480）与
-`docs/audit-report.md:118`（`misaligned_paths` 0/480）。固定语料，无 RNG 种子。
+`docs/audit-report.md:122`（`unproven_terminal` 0/480）与
+`docs/audit-report.md:123`（`misaligned_paths` 0/480）。固定语料，无 RNG 种子。
 
 ### 2. 包围有效性
 
@@ -41,10 +41,10 @@ if ($LASTEXITCODE -ne 0) { throw "B5 regression failed" }
 
 期望关键字：`AA product samples=10000000 hits=0`、`AA power samples=100000 hits=0`、
 `B5 frozen counterexample ... outside=false`、`B5 totals samples=10500000 hits=0`。
-审计锚点：`docs/audit-report.md:121`（相关符号语料）、
-`docs/audit-report.md:127`（仿射 product/power）、
-`docs/audit-report.md:128`（`fallback_active=1779`）、
-`docs/audit-report.md:132`（B5 `outside=false`）。种子：product `2026120905`、
+审计锚点：`docs/audit-report.md:126`（相关符号语料）、
+`docs/audit-report.md:132`（仿射 product/power）、
+`docs/audit-report.md:133`（`fallback_active=1779`）、
+`docs/audit-report.md:137`（B5 `outside=false`）。种子：product `2026120905`、
 power `2026121001`、B5 冻结夹具 `2026128713`。`10,500,000` 是该 B5 命令输出的总计；
 product 与 power 是独立审计行。
 
@@ -66,7 +66,7 @@ if ($LASTEXITCODE -ne 0) { throw "WP-3 residual corpus failed" }
 
 期望关键字：`B6 checked=145`、`undercounts=0`、`margin_violations=0`、
 `explicit_margin_cases=145`、`ARM corpus checked=1000 unrounded_undercounts=513`。
-审计锚点：`docs/audit-report.md:129`（`undercounts=0`、`margin_violations=0`、
+审计锚点：`docs/audit-report.md:134`（`undercounts=0`、`margin_violations=0`、
 `explicit_margin_cases=145`、`unrounded_undercounts=513`、`explicit=true`、
 `independent_checked=1000`）。种子：B6 `2026120907`、WP-3 `2026121101`。
 
@@ -74,11 +74,18 @@ if ($LASTEXITCODE -ne 0) { throw "WP-3 residual corpus failed" }
 
 - 形式化行是 `moon prove` transcript 镜像，需要 Z3 5.5.0，不进生产 CI；它证明的是整数
   骨架，不是生产 Float/IEEE-754 实现。
-- κ 严格下界与 κ 严格上界仍为 `certificate=None`，只返回 `NotVerifiable` 并点名路径；
-  κ 链证书留待后续阶段。
+- **κ 上界已带证 / κ 下界仍 advisory-only**：κ 上界以 `KBoundEnclosure` 证据嵌入既有接受
+  证书，并须通过 naive 接受重放；κ 下界维持 `certificate=None` + advice，拒绝路径恒为 0。
 - 仿射后端是 advisory-only；证明链永远以 naive 重放为准，二者不一致时以 naive 为准。
 - 调用方盒矛盾只产生 `BoxExclusionWitness` 附注，不产生候选级拒绝。
 - 模型与实现的对应关系仍是后续工作；本节的机器性质不把形式化骨架等同于生产实现。
+- P5 κ 审计锚点：`docs/audit-report.md:116`、`docs/audit-report.md:117`、
+  `docs/audit-report.md:118`、`docs/audit-report.md:119`、`docs/audit-report.md:120`、
+  `docs/audit-report.md:121`；其余判决/语料锚点：`docs/audit-report.md:122`、
+  `docs/audit-report.md:123`、`docs/audit-report.md:124`、`docs/audit-report.md:126`、
+  `docs/audit-report.md:132`、`docs/audit-report.md:133`、`docs/audit-report.md:134`、
+  `docs/audit-report.md:137`、`docs/audit-report.md:147`。复现命令见各性质自证块与
+  `moon test src/verification/kappa_bound_test.mbt src/verification/kappa_lower_advisory_test.mbt src/verification/kappa_boundary_test.mbt --no-parallelize`。
 
 > 仓库标识 `moonbit-iterative-solvers` 为初版遗留命名，
 > 当前职责已收敛为诊断、验证与矛盾检测层，命名保留以维持已发布包
@@ -227,8 +234,8 @@ NotVerifiable(x_hat)   <=> not Certified(x_hat) and not Rejected(x_hat)
      `U` 有限且不超过阈值时签发 `EnclosureCertificate`，返回 `Proven(Enclosure)`；
    - `ProvenContradiction`：只生成盒排除 `advice`，不产生候选判决；
    - 其它结果继续后续路径，不得仅凭认证框窄而接受。
-3. Neumann 严格上界/下界仍计算并记录，但 κ 链证书尚未实现，因此只写 `advice`，不产生
-   终态。
+3. Neumann 严格下界计算并记录为 `advice`，不产生终态；严格上界在候选已由端点包围接受时，
+   以 `KBoundEnclosure` 证据嵌入同一接受证书，并必须与 naive 接受重放一致。
 4. 未提供 `initial_box` 时，从候选自身启动自认证膨胀：`X0 = x ± δ0`，
    `δ0_j = 1e-10 * max(1, |x_j|)`。每轮计算 `K(X)`；`K(X) ⊂ int(X)` 且候选端点误差上界
    不超过阈值时签发 `EnclosureCertificate`。否则围绕 `mid(X)` 膨胀
@@ -253,7 +260,8 @@ NotVerifiable(x_hat)   <=> not Certified(x_hat) and not Rejected(x_hat)
 `candidate_distance_upper` 与 `candidate_error_upper`，以及 `advice` 附注字段。
 `used_method` 记录诊断来源（`CandidateEnclosure`、`IntervalNewton`、
 `StrictKappaUpper` 或 `None`），但只有候选级 `EnclosureCertificate` /
-`RefutationCertificate` 能形成终态；`StrictKappaUpper` 当前只出现在 advice。`kappa_upper`
+`RefutationCertificate` 能形成终态；`StrictKappaUpper` 的 κ 下界只出现在 advice，κ 上界
+只作为 `KBoundEnclosure` 证据嵌入已接受的 `EnclosureCertificate`。`kappa_upper`
 记录 Neumann 级数条件数上界；`interval_radius` 记录认证框半宽，
 `candidate_distance_upper` 记录候选到最近盒面的诊断距离，`candidate_error_upper`
 记录候选到较远盒端点的合成误差上界。`error_upper_bound` 是 Neumann 诊断值，即使出现在
@@ -279,8 +287,8 @@ advice 中也不构成终态证明。这些值不是逐元素误差证明。
 | 前置免 κ 区间下界拒绝 | `Refutation` | 70 / 70 |
 | 候选感知 / 自认证膨胀接受 | `EnclosureCertificate` | 120 / 120 |
 | 调用方盒 Newton 矛盾 | 无终态；`BoxExclusionWitness` advice | 42 / 42 |
-| κ 严格下界（第二道） | 无终态；advice 点名路径 | 终态 0；advice 30 |
-| κ 严格上界 | 无终态；随后由膨胀接受 | 终态 κ 0；Enclosure 30 / 30 |
+| κ 严格下界（第二道） | 无终态；`certificate=None` + advice 点名路径 | 终态 0；advice 30 / 30 |
+| κ 严格上界（接受侧） | `KBoundEnclosure` 证据嵌入 `EnclosureCertificate`，经 naive 重放 | κ-bound 30 / 30；naive 一致 30 / 30；以 naive 为准降级 0 |
 | 无证终态 / 声明错位 | — | 0 / 480；0 / 480 |
 | 恶意供盒 × 近真候选 | 无终态 | 误杀 0 / 240 |
 
@@ -308,8 +316,9 @@ advice 中也不构成终态证明。这些值不是逐元素误差证明。
    近似残差，也不 panic。
 2. 默认判决链是 naive 重放 + 区间残差；affine 后端整体退出判决链，只用于审计。B5 冻结
    反例修复前不得恢复。点/对角矩阵通常没有可回收的区间依赖，收益接近 1。
-3. κ 严格下界与 κ 严格上界在当前阶段一律降级为 `NotVerifiable` + `advice`，不签发证书。
-   补 κ 链证书需要把 Neumann 上界链并入复核器，会显著扩大 TCB。
+3. **κ 上界已带证 / κ 下界仍 advisory-only**。κ 上界签署 `KBoundEnclosure` 证据并嵌入既有
+   接受证书，仍以 naive 接受重放为准；κ 下界保持 `certificate=None` + advice，拒绝路径
+   恒为 0。独立 κ 下界链证书仍需把 Neumann 下界链并入复核器，留待后续阶段。
 4. 形式化证明只覆盖无舍入、有界维度的整数骨架；生产 `Float`/IEEE-754 实现（含
    `next_up`/`next_down`）不在证明范围内。
 5. 形式化负对照目前只到 timeout 级 `cannot prove`，不是 countermodel 级反例。
@@ -328,7 +337,7 @@ let replayable = match certificate { Some(cert) => @verification.verify_certific
 
 ### 本库能做什么
 - 用 Gershgorin 圆盘定理给出 κ 的 O(n) **上界**（独立辅助接口）
-- 用 Neumann 级数给出 κ 的**严格上界**，当前作为诊断附注而非终态依据
+- 用 Neumann 级数给出 κ 的**严格上界**；κ 上界证据嵌入已证接受包围，终态仍由 `EnclosureCertificate` 承载
 - 用区间 Newton / Krawczyk 给出解框的严格包含；盒矛盾作为附注见证
 - 无初始盒时从候选自身膨胀认证框，并用候选端点误差证书决定是否接受
 - 当候选感知的 Krawczyk 包围证书不超过 τ 时，给出 `NoContradictionFound`
@@ -480,7 +489,7 @@ fn assess_credibility() -> Unit {
 
 对精确解，候选端点误差上界不超过阈值，返回 `NoContradictionFound`，并记录
 `used_method = CandidateEnclosure`。该结论仍不构成正确性保证；若区间残差下界证书超过
-阈值，函数返回 `Rejected`。Neumann 结果与幂迭代条件数估计只作为诊断附注。
+阈值，函数返回 `Rejected`。Neumann 结果不得单独形成终态：κ 上界只能作为已接受包围的 `KBoundEnclosure` 证据，κ 下界与幂迭代条件数估计只作为诊断附注。
 
 ## 架构
 
@@ -590,7 +599,7 @@ MoonBit 生态中已有提供共轭梯度、结构化错误和残差范数的库
 - `solve` 是用于跑通闭环的参考实现，不是本库的主要价值。
 
 本项目的增量在于“残差能否支撑矛盾判定结论”的判定层：只有候选级端点包围证书支撑
-`NoContradictionFound`；只有候选级区间残差下界证书触发 `Rejected`。κ、盒矛盾与仿射后端
+`NoContradictionFound`；只有候选级区间残差下界证书触发 `Rejected`。κ 上界证据、盒矛盾与仿射后端
 都无法决定时，明确降级为附注与不可判定，而不是把残差通过当作最终结论。
 
 ## 贡献
@@ -612,7 +621,7 @@ moon test --target js
 
 ### Unreleased
 
-- 新增 `judge(A, b, x_hat, tol)` 证明门：终态只允许 `Proven(RefutationCertificate)` 或 `Proven(EnclosureCertificate)`；κ 严格界、调用方盒矛盾与 affine 后端一律降级为 `NotVerifiable` + `advice`。
+- 新增 `judge(A, b, x_hat, tol)` 证明门：终态只允许 `Proven(RefutationCertificate)` 或 `Proven(EnclosureCertificate)`；κ 上界以 `KBoundEnclosure` 证据嵌入接受证书，κ 下界、调用方盒矛盾与 affine 后端降级为 `NotVerifiable` + `advice`。
 - 新增终态判定自包含证书与最小复核器 `verify_certificate`；接受证书以双盒见证做候选端点复核，拒绝证书重放区间残差下界，伪造输入不得通过。
 - 新增 `estimate_condition_number` / `ConditionEstimate`，用幂迭代估计对称正定矩阵条件数。
 - 扩展 `ConditionEstimate`，增加多起点收敛、移位、最终残差与离散度诊断字段。

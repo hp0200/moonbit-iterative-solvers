@@ -13,8 +13,9 @@ Accepted, 2026-12-10.
 
 已有的候选误差下界、认证盒、Newton 矛盾与 κ 诊断仍然有用，但它们各自证明的对象不同。
 候选下界证书证明候选误差超过容差；接受证书证明候选到认证盒端点的上界不超过容差；
-调用方盒的 Krawczyk 矛盾只证明“该盒内无解”，不证明候选误差超限；κ 严格上下界链尚未并入
-可重放复核器。把这些结果混在同一个无类型结论里，正是旧问题的来源。
+调用方盒的 Krawczyk 矛盾只证明“该盒内无解”，不证明候选误差超限；κ 严格下界仍是
+advisory-only，κ 严格上界作为 `KBoundEnclosure` 证据嵌入可重放接受证书。把这些结果混在
+同一个无类型结论里，正是旧问题的来源。
 
 P1 的承重墙因而是类型层：`judge` 返回 `Judgment`，而 `Judgment` 只有
 `Proven(Proof)` 与 `NotVerifiable(JudgmentAdvice)` 两种构造；`Proof` 只有
@@ -46,9 +47,10 @@ P1 的承重墙因而是类型层：`judge` 返回 `Judgment`，而 `Judgment` �
 ### 盒级结论与 κ 的定位
 
 调用方提供的盒内 Krawczyk 矛盾只作为 `BoxExclusionWitness` 附注，文案必须说明它只证明
-“您提供的盒内无解”，不构成对候选的判定。κ 严格下界与严格上界在 κ 链证书完成前一律
-是 `NotVerifiable` 加 advice；它们不得产生 `Proven`，也不得签发候选级证书。仿射后端只
-作为 advisory-only 的更紧包围与审计对象；证明链固定 naive 重放。
+“您提供的盒内无解”，不构成对候选的判定。κ 严格下界一律是 `NotVerifiable` 加 advice，
+不得产生 `Proven`；κ 严格上界不形成第三终态通道，只把 `KBoundEnclosure` 证据嵌入既有
+接受证书，并须通过 naive 重放。仿射后端只作为 advisory-only 的更紧包围与审计对象；
+证明链固定 naive 重放。
 
 ### 构造性约束
 
@@ -66,8 +68,9 @@ P1 的承重墙因而是类型层：`judge` 返回 `Judgment`，而 `Judgment` �
 
 ### 放弃的东西
 
-- κ 严格下界与严格上界当前不证书化，保留 `certificate=None` 并点名路径；κ 链证书留待
-  后续阶段，因为把 Neumann 上界链并入复核器会显著扩大可信计算基。
+- κ 严格下界保持 `certificate=None` + advice，拒绝路径恒为 0；κ 严格上界已带
+  `KBoundEnclosure` 证据，但只是嵌入既有接受证书，独立 κ 下界链证书仍留待后续阶段，
+  因为把 Neumann 下界链并入复核器会显著扩大可信计算基。
 - 仿射后端不进入判决链，只保留 advisory-only 与 A/B 审计收益；证明链永远以 naive
   重放为准。
 - 调用方盒矛盾不产生候选级拒绝；它只是可复核的盒排除见证。
@@ -91,8 +94,8 @@ P1 的承重墙因而是类型层：`judge` 返回 `Judgment`，而 `Judgment` �
 终态只有 `Proof` 或 `NotVerifiable`；审计计数为
 `unproven_terminal=0 / misaligned_paths=0（cases=480）`。
 
-- 审计锚点：`docs/audit-report.md:117`（`unproven_terminal`，0/480）与
-  `docs/audit-report.md:118`（`misaligned_paths`，0/480）。
+- 审计锚点：`docs/audit-report.md:122`（`unproven_terminal`，0/480）与
+  `docs/audit-report.md:123`（`misaligned_paths`，0/480）。
 - 复现命令（固定语料，无 RNG 种子）：
 
 ```powershell
@@ -109,9 +112,9 @@ if ($LASTEXITCODE -ne 0) { throw "judgment anchors failed" }
 `product 10,000,000/0`、`power 100,000/0`、`fallback_active=1779`，且
 `B5 frozen_outside=false`。B5 回归命令输出的总样本数为 `10,500,000`。
 
-- 审计锚点：`docs/audit-report.md:121`（语料族相关符号）、
-  `docs/audit-report.md:127`（仿射有效性）、`docs/audit-report.md:128`（clip 退化与
-  `fallback_active=1779`）、`docs/audit-report.md:132`（B5 旧命中回归与
+- 审计锚点：`docs/audit-report.md:126`（语料族相关符号）、
+  `docs/audit-report.md:132`（仿射有效性）、`docs/audit-report.md:133`（clip 退化与
+  `fallback_active=1779`）、`docs/audit-report.md:137`（B5 旧命中回归与
   `outside=false`）。
 - 复现命令一（AA product/power；种子 `2026120905`、`2026121001`）：
 
@@ -138,7 +141,7 @@ if ($LASTEXITCODE -ne 0) { throw "B5 regression failed" }
 WP-3 语料给出 `independent_checked=1000` 与 `unrounded_undercounts=513`，说明直接
 转 Float 确实会低估，余量确实在起作用。
 
-- 审计锚点：`docs/audit-report.md:129`。该行同时承载 `undercounts=0`、
+- 审计锚点：`docs/audit-report.md:134`。该行同时承载 `undercounts=0`、
   `margin_violations=0`、`explicit_margin_cases=145`、`unrounded_undercounts=513`、
   `explicit=true` 与 `independent_checked=1000`。
 - 复现命令一（B6；种子 `2026120907`）：
@@ -161,15 +164,33 @@ if ($LASTEXITCODE -ne 0) { throw "WP-3 residual corpus failed" }
 期望关键字：`ARM corpus checked=1000 unrounded_undercounts=513 margin_violations=0`。
 期望退出码：两条命令均为 `$LASTEXITCODE == 0`。
 
+### κ-bound 验收证据
+
+P5 的 κ 上界证据以 `KBoundEnclosure` 嵌入既有接受证书；κ 下界的拒绝路径恒为 0。
+审计锚点：`docs/audit-report.md:116`、`docs/audit-report.md:117`、
+`docs/audit-report.md:118`、`docs/audit-report.md:119`、`docs/audit-report.md:120`、
+`docs/audit-report.md:121`；判决与语料行：`docs/audit-report.md:124`、
+`docs/audit-report.md:147`。固定审计种子 `2026121002`。
+
+```powershell
+moon test src/verification/kappa_bound_test.mbt src/verification/kappa_lower_advisory_test.mbt src/verification/kappa_boundary_test.mbt --no-parallelize
+if ($LASTEXITCODE -ne 0) { throw "kappa boundary corpus failed" }
+```
+
+期望关键字：`WP-G kappa_upper`、`WP-H verdict=NotVerifiableFromResidual`、
+`WP-I boundary checked=8 violations=0`、`NC-KAPPA counterexample-level replayable=4/4`。
+退出码：`$LASTEXITCODE == 0`。
+
 ### 边界
 
 - 形式化 proof 包是 `moon prove` transcript 镜像，不是生产 Float 模型；需要 Z3 5.5.0，
   不进生产 CI。
-- κ 严格下界与 κ 严格上界仍为 `certificate=None`，只返回 `NotVerifiable` 加路径点名。
+- **κ 上界已带证 / κ 下界仍 advisory-only**。κ 上界以 `KBoundEnclosure` 证据嵌入既有
+  接受证书并通过 naive 接受重放；κ 下界保持 `certificate=None` + advice，类型上不可达 `Rejected`。
 - 仿射后端是 advisory-only；与 naive 不一致时以 naive 重放为准。
 - 调用方盒矛盾只产生 `BoxExclusionWitness` 附注，不产生候选级拒绝证书。
 - 模型与实现的对应关系是后续工作，不由整数骨架的 proof goal 自动推出；逐包计数见
-  `docs/audit-report.md:142`。
+  `docs/audit-report.md:147`。
 
 Validation 的每次复现都必须以 `$LASTEXITCODE == 0` 结束；若审计表数字发生变化，以测试
 输出为准修改本 ADR，不以文本反向修改测试或阈值。

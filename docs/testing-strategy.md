@@ -1,6 +1,6 @@
 # 测试策略
 
-测试目标是固定契约，而不是证明某个算法在任意输入上收敛。当前仓库包含 41 个测试，
+测试目标是固定契约，而不是证明某个算法在任意输入上收敛。当前仓库包含 114 个测试，
 全部使用 MoonBit 标准测试设施，不依赖外部数值库。
 
 ## 覆盖范围
@@ -33,7 +33,7 @@
 - 区间 Newton 的 `ProvenBounded` 必须再计算候选特定的端点误差上界；上界不超过阈值时返回 `NoContradictionFound`，并记录 `used_method = CandidateEnclosure`。
 - 固定种子语料验证接受证书不低于真实无穷范数误差，并验证候选位于认证框外时不再仅凭框窄接受。
 - 候选到认证框的距离、半宽半径与合成端点上界写入报告；最终认证框无需包含候选。
-- 区间 Newton 的 `ProvenContradiction` 返回 `Rejected`。
+- 区间 Newton 的 `ProvenContradiction` 只产生盒排除 advice，不返回 `Rejected`。
 - 未提供初始盒时，固定种子语料验证自认证膨胀能接受候选，且报告的端点误差上界不低于真实误差；Hilbert 3/4 与尺度悬殊对角矩阵覆盖病态适定输入。
 - 自认证膨胀的同一输入重复运行必须逐字段一致；奇异不一致输入必须在 `Rmax`/`kmax` 内失败关闭且不 panic。
 - 无初始盒的大误差语料必须全部由前置区间残差门拒绝，自认证膨胀不得救活任何一例。
@@ -41,8 +41,8 @@
 - 灾难性对消语料验证浮点残差高估不再触发误杀；区间残差证书跨越零时保守跳过该门。
 - 固定种子近真解语料逐例断言 `d_lower <= ||x_hat - x*||_inf`，大误差语料仍全部拒绝。
 - 巨大系数的区间乘法溢出时证书不可用，入口不 panic 并落入后续非区间路径。
-- Neumann 严格误差下界超过阈值时返回 `Rejected`，并记录 `used_method = StrictKappaUpper`。
-- Neumann 严格误差上界不超过阈值时返回 `NoContradictionFound`。
+- Neumann 严格误差下界超过阈值时只记录 `advisory-only` advice；类型上不构造 `Rejected`，并记录 `used_method = StrictKappaUpper`。
+- Neumann 严格误差上界不超过阈值时，接受仍由既有 `EnclosureCertificate` 承载，并将 `KBoundEnclosure` 证据嵌入该证书；证书必须与 naive 接受重放一致。
 - `||I - A R||_inf >= 1` 导致严格上界不可用时返回 `NotVerifiableFromResidual`。
 - 幂迭代条件数下界不再参与三态判定。
 

@@ -82,13 +82,21 @@ function Assert-NoForbiddenShell {
 $audit = Read-Required $auditPath
 $auditLines = Get-Content -LiteralPath $auditPath
 $auditAnchors = @(
-  @{ Line = 117; Needle = "unproven_terminal | 0/480" },
-  @{ Line = 118; Needle = "misaligned_paths | 0/480" },
-  @{ Line = 121; Needle = "product 10000000/0；power 100000/0；fallback_active 795+984=1779" },
-  @{ Line = 127; Needle = "product 10000000/0；power 100000/0；structures 1000/200" },
-  @{ Line = 128; Needle = "fallback_active=1779" },
-  @{ Line = 129; Needle = "undercounts=0；margin_violations=0；explicit_margin_cases=145；unrounded_undercounts=513" },
-  @{ Line = 132; Needle = "outside=false；permanent_fixture=true；seed=2026128713 sample=14695" }
+  @{ Line = 116; Needle = "κ 严格下界（advisory-only，拒绝路径=0）" },
+  @{ Line = 117; Needle = "κ 上界带证接受（KBoundEnclosure）" },
+  @{ Line = 118; Needle = "checked=8；violations=0" },
+  @{ Line = 119; Needle = "4/4（乘积溢出/贴边、Neumann 不收敛、逆算子奇异、κ 下界误用）" },
+  @{ Line = 120; Needle = "samples=240；invalid=160；invalid_certificates=0；unsafe_accepts=0" },
+  @{ Line = 121; Needle = "seed=2026121002 index=0" },
+  @{ Line = 122; Needle = "unproven_terminal | 0/480" },
+  @{ Line = 123; Needle = "misaligned_paths | 0/480" },
+  @{ Line = 124; Needle = "恶意供盒 × 近真候选 | malicious_box | 240 / 误杀 0" },
+  @{ Line = 126; Needle = "语料族 | 相关符号" },
+  @{ Line = 132; Needle = "仿射有效性 | product / power 命中" },
+  @{ Line = 133; Needle = "clip 退化" },
+  @{ Line = 134; Needle = "残差余量 | undercounts" },
+  @{ Line = 137; Needle = "B5 旧命中回归 | frozen_outside=false" },
+  @{ Line = 147; Needle = "形式化 | 合计 | 21 goals proved" }
 )
 
 foreach ($anchor in $auditAnchors) {
@@ -104,7 +112,10 @@ $replayFiles = @(
   "src/verification/judgment_test.mbt",
   "src/verification/affine_adversarial_test.mbt",
   "src/verification/rejection_regression_test.mbt",
-  "src/verification/affine_residual_margin_test.mbt"
+  "src/verification/affine_residual_margin_test.mbt",
+  "src/verification/kappa_bound_test.mbt",
+  "src/verification/kappa_lower_advisory_test.mbt",
+  "src/verification/kappa_boundary_test.mbt"
 )
 
 foreach ($path in $replayFiles) {
@@ -147,14 +158,16 @@ function Test-Adr {
   foreach ($command in $replayFiles) {
     Assert-Contains $validation $command "adr replay target"
   }
-  foreach ($seed in @("2026120905", "2026121001", "2026128713", "2026120907", "2026121101")) {
+  foreach ($seed in @("2026120905", "2026121001", "2026121002", "2026128713", "2026120907", "2026121101")) {
     Assert-Contains $validation $seed "adr seed"
   }
-  foreach ($line in @(":117", ":118", ":121", ":127", ":128", ":129", ":132")) {
+  foreach ($line in @(":116", ":117", ":118", ":119", ":120", ":121", ":122", ":123", ":124", ":126", ":132", ":133", ":134", ":137", ":147")) {
     Assert-Contains $validation ("docs/audit-report.md" + $line) "adr audit row"
   }
   Assert-ReplayableSection $validation "adr validation"
-  Assert-Contains $adr "certificate=None" "adr kappa boundary"
+  Assert-Contains $adr "certificate=None" "adr kappa lower boundary"
+  Assert-Contains $adr "κ 上界已带证 / κ 下界仍 advisory-only" "adr kappa P5 boundary"
+  Assert-Contains $adr "KBoundEnclosure" "adr kappa upper certificate"
   Assert-Contains $adr "advisory-only" "adr affine boundary"
   Assert-Contains $adr "naive 重放" "adr naive replay boundary"
   Assert-NoForbiddenShell $adr "adr"
@@ -197,11 +210,13 @@ function Test-Readme {
   Assert-Contains $sec2 "src/verification/rejection_regression_test.mbt" "readme property 2 b5 command"
   Assert-Contains $sec3 "src/verification/rejection_regression_test.mbt" "readme property 3 b6 command"
   Assert-Contains $sec3 "src/verification/affine_residual_margin_test.mbt" "readme property 3 wp3 command"
-  foreach ($line in @(":117", ":118", ":121", ":127", ":128", ":129", ":132")) {
+  foreach ($line in @(":116", ":117", ":118", ":119", ":120", ":121", ":122", ":123", ":124", ":126", ":132", ":133", ":134", ":137", ":147")) {
     Assert-Contains $section ("docs/audit-report.md" + $line) "readme audit row"
   }
   Assert-Contains $section "Z3 5.5.0" "readme formal boundary"
-  Assert-Contains $section "certificate=None" "readme kappa boundary"
+  Assert-Contains $section "certificate=None" "readme kappa lower boundary"
+  Assert-Contains $section "κ 上界已带证 / κ 下界仍 advisory-only" "readme kappa P5 boundary"
+  Assert-Contains $section "KBoundEnclosure" "readme kappa upper certificate"
   Assert-Contains $section "advisory-only" "readme affine boundary"
   Assert-Contains $section "naive 重放" "readme naive replay boundary"
   Assert-NoForbiddenShell $section "readme"
@@ -231,8 +246,10 @@ function Test-Claims {
   Assert-Contains $c3 "unproven_terminal=0" "claim unproven"
   Assert-Contains $c3 "misaligned_paths=0" "claim misaligned"
   Assert-Contains $c3 "cases=480" "claim cases"
-  Assert-Contains $c3 "certificate=None" "claim kappa boundary"
-  foreach ($seed in @("2026120905", "2026121001", "2026128713", "2026120907", "2026121101")) {
+  Assert-Contains $c3 "certificate=None" "claim kappa lower boundary"
+  Assert-Contains $c3 "κ 上界已带证 / κ 下界仍 advisory-only" "claim kappa P5 boundary"
+  Assert-Contains $c3 "KBoundEnclosure" "claim kappa upper certificate"
+  foreach ($seed in @("2026120905", "2026121001", "2026121002", "2026128713", "2026120907", "2026121101")) {
     Assert-Contains $claims $seed "claim seed"
   }
   Assert-NoForbiddenShell $claims "claims"
