@@ -216,6 +216,8 @@ priv struct AcChainSummary {
   samples_checked : Int32
   containment_violations : Int32
   width_violations : Int32
+  raw_width_misses : Int32
+  max_width_relative_excess : Double
   median_ratio : Double
   operation_counts : Array[Int32]
 }
@@ -412,6 +414,8 @@ fn ac_run_chain_corpus(emit : Bool) -> AcChainSummary {
     samples_checked,
     containment_violations,
     width_violations,
+    raw_width_misses,
+    max_width_relative_excess: maximum_width_relative_excess,
     median_ratio,
     operation_counts,
   }
