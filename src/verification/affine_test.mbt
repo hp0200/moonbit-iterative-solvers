@@ -251,3 +251,61 @@ test "affine arithmetic fails closed at division poles and non-finite values" {
     _ => abort("a non-finite coefficient must fail")
   }
 }
+
+///|
+test "affine boundary semantics match the interval fail-closed contract" {
+  let nan = Float::reinterpret_from_int(0x7FC00000)
+  let positive_infinity = Float::reinterpret_from_int(0x7F800000)
+  let negative_infinity = Float::reinterpret_from_int(0xFF800000)
+  let maximum = Float::reinterpret_from_int(0x7F7FFFFF)
+  let minimum_subnormal = Float::reinterpret_from_int(0x00000001)
+  let invalid_values : Array[Float] = [
+    nan, positive_infinity, negative_infinity,
+  ]
+  for value in invalid_values {
+    match @verification.AffineForm::new(value, [0.0]) {
+      Err(@verification.IntervalError::InvalidInterval) => ()
+      _ => abort("a non-finite affine center must fail closed")
+    }
+    match @verification.AffineForm::new(0.0, [value]) {
+      Err(@verification.IntervalError::InvalidInterval) => ()
+      _ => abort("a non-finite affine coefficient must fail closed")
+    }
+  }
+  let signed_zero = af_new_or_abort(-0.0, [-0.0, 0.0])
+  let zero_interval = af_concrete_or_abort(signed_zero)
+  assert_true(zero_interval.lower <= 0.0)
+  assert_true(zero_interval.upper >= 0.0)
+  let tiny = af_new_or_abort(minimum_subnormal, [minimum_subnormal])
+  let tiny_interval = af_concrete_or_abort(tiny)
+  assert_true(tiny_interval.lower <= minimum_subnormal)
+  assert_true(tiny_interval.upper >= minimum_subnormal)
+  let huge = af_new_or_abort(maximum, [maximum, maximum])
+  match huge.concrete() {
+    Err(@verification.IntervalError::InvalidInterval) => ()
+    _ => abort("affine radius overflow must fail closed")
+  }
+  let huge_one = af_new_or_abort(maximum, [maximum])
+  match huge_one.add(huge_one) {
+    Err(@verification.IntervalError::InvalidInterval) => ()
+    _ => abort("affine addition overflow must fail closed")
+  }
+  match huge_one.mul(huge_one, 1) {
+    Err(@verification.IntervalError::InvalidInterval) => ()
+    _ => abort("affine multiplication overflow must fail closed")
+  }
+  let tiny_denominator = af_new_or_abort(minimum_subnormal, [0.0])
+  match huge_one.div(tiny_denominator, 1) {
+    Err(@verification.IntervalError::InvalidInterval) => ()
+    Err(@verification.IntervalError::DivisionByZero) =>
+      abort("affine division overflow was reported as DivisionByZero")
+    Err(@verification.IntervalError::DimensionMismatch) =>
+      abort("affine division overflow was reported as DimensionMismatch")
+    _ => abort("affine division overflow must fail closed")
+  }
+  let pole = af_new_or_abort(0.0, [1.0])
+  match huge_one.div(pole, 1) {
+    Err(@verification.IntervalError::DivisionByZero) => ()
+    _ => abort("affine division by a zero-containing form must fail")
+  }
+}
