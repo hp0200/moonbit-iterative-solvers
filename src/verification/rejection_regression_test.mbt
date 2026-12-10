@@ -863,6 +863,8 @@ priv struct RrResidualSummary {
   checked : Int32
   skipped_clipped : Int32
   undercounts : Int32
+  margin_violations : Int32
+  explicit_margin_cases : Int32
   no_numeric_margin : Int32
   below_relative_guard : Int32
   min_ratio : Double
@@ -875,6 +877,8 @@ fn rr_run_residual_probe(cases : Int32, seed : Int32) -> RrResidualSummary {
   let mut checked : Int32 = 0
   let mut skipped_clipped : Int32 = 0
   let mut undercounts : Int32 = 0
+  let mut margin_violations : Int32 = 0
+  let mut explicit_margin_cases : Int32 = 0
   let mut no_numeric_margin : Int32 = 0
   let mut below_relative_guard : Int32 = 0
   let mut min_ratio : Double = 1.0e300
@@ -923,9 +927,18 @@ fn rr_run_residual_probe(cases : Int32, seed : Int32) -> RrResidualSummary {
       }
     }
     let absorbed = product.coeffs[pool_size].to_double()
+    let factor = @verification.affine_residual_safety_factor(
+      pool_size + pool_size * (pool_size - 1) + 1,
+    )
     checked = checked + 1
+    if factor > 1.0 {
+      explicit_margin_cases = explicit_margin_cases + 1
+    }
     if absorbed < reference {
       undercounts = undercounts + 1
+    }
+    if absorbed < reference * factor.to_double() {
+      margin_violations = margin_violations + 1
     }
     if absorbed <= reference {
       no_numeric_margin = no_numeric_margin + 1
@@ -945,6 +958,8 @@ fn rr_run_residual_probe(cases : Int32, seed : Int32) -> RrResidualSummary {
     checked,
     skipped_clipped,
     undercounts,
+    margin_violations,
+    explicit_margin_cases,
     no_numeric_margin,
     below_relative_guard,
     min_ratio,
@@ -953,15 +968,12 @@ fn rr_run_residual_probe(cases : Int32, seed : Int32) -> RrResidualSummary {
 }
 
 ///|
-// B6[r3-residual] Evidence-only probe for the absorbed quadratic residual.
-//
-// `product.coeffs[pool_size]` is compared with an exact Double evaluation of
-// `0.5*sum|a_i*b_i| + sum_{i!=j}|a_i*b_j|`. The production code accumulates
-// with per-addition next_up and then assigns the coefficient directly
-// (`affine.mbt`, residual absorption). It has no explicit `(1+epsilon)`
-// multiplier. The WARN columns are observational only; this test does not
-// change or fail the implementation.
-test "B6[r3-residual] affine residual underestimation probe emits warnings only" {
+// B6[r3-residual] Absorbed quadratic residual must carry the explicit
+// IEEE-754 gamma safety factor. `product.coeffs[pool_size]` is compared with an
+// exact Double evaluation of
+// `0.5*sum|a_i*b_i| + sum_{i!=j}|a_i*b_j|` times
+// `(1+gamma_n)`, where `gamma_n = n*u/(1-n*u)` and `u = 2^-24`.
+test "B6[r3-residual] explicit 1+epsilon margin dominates the exact residual" {
   let summary = rr_run_residual_probe(1000, 2026120907)
   let undercount_ratio = if summary.checked > 0 {
     summary.undercounts.to_double() / summary.checked.to_double()
@@ -969,10 +981,13 @@ test "B6[r3-residual] affine residual underestimation probe emits warnings only"
     0.0
   }
   println(
-    "B6 checked=\{summary.checked} skipped_clipped=\{summary.skipped_clipped} undercounts=\{summary.undercounts} undercount_ratio=\{undercount_ratio} no_numeric_margin=\{summary.no_numeric_margin}",
+    "B6 checked=\{summary.checked} skipped_clipped=\{summary.skipped_clipped} undercounts=\{summary.undercounts} undercount_ratio=\{undercount_ratio} margin_violations=\{summary.margin_violations} explicit_margin_cases=\{summary.explicit_margin_cases} no_numeric_margin=\{summary.no_numeric_margin}",
   )
   println(
-    "B6 WARN no_explicit_1_plus_epsilon_absorption=true warn_cases=\{summary.checked} below_relative_guard=\{summary.below_relative_guard} checked=\{summary.checked} min_ratio=\{summary.min_ratio} max_ratio=\{summary.max_ratio}",
+    "B6 explicit_1_plus_epsilon_absorption=true below_relative_guard=\{summary.below_relative_guard} min_ratio=\{summary.min_ratio} max_ratio=\{summary.max_ratio}",
   )
   assert_eq(summary.checked + summary.skipped_clipped, 1000)
+  assert_eq(summary.undercounts, 0)
+  assert_eq(summary.margin_violations, 0)
+  assert_eq(summary.explicit_margin_cases, summary.checked)
 }
