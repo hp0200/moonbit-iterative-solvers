@@ -15,7 +15,7 @@ priv struct AaSearchSummary {
   structures : Int32
   samples : Int32
   hits : Int32
-  clip_detected : Int32
+  fallback_detected : Int32
 }
 
 ///|
@@ -85,7 +85,7 @@ fn aa_product_search(
 ) -> AaSearchSummary {
   let mut samples : Int32 = 0
   let mut hits : Int32 = 0
-  let mut clip_detected : Int32 = 0
+  let mut fallback_detected : Int32 = 0
   for structure = 0; structure < structures; structure = structure + 1 {
     let pair = match rr_make_pair(family, seed, structure) {
       Some(value) => value
@@ -100,8 +100,8 @@ fn aa_product_search(
       Some(value) => value
       None => continue
     }
-    if rr_clip_was_applied(left, right, product) {
-      clip_detected = clip_detected + 1
+    if rr_mul_hull_fallback_was_applied(left, right, product) {
+      fallback_detected = fallback_detected + 1
     }
     for sample = 0; sample < samples_per_structure; sample = sample + 1 {
       let epsilon = aa_shared_epsilon(
@@ -122,7 +122,7 @@ fn aa_product_search(
       }
     }
   }
-  { structures, samples, hits, clip_detected, }
+  { structures, samples, hits, fallback_detected, }
 }
 
 ///|
@@ -134,7 +134,7 @@ fn aa_power_search(
 ) -> AaSearchSummary {
   let mut samples : Int32 = 0
   let mut hits : Int32 = 0
-  let mut clip_detected : Int32 = 0
+  let mut fallback_detected : Int32 = 0
   for structure = 0; structure < structures; structure = structure + 1 {
     let pair = match rr_make_pair(4, seed, structure) {
       Some(value) => value
@@ -147,8 +147,8 @@ fn aa_power_search(
         Ok(value) => value
         Err(_) => break
       }
-      if rr_clip_was_applied(base, form, multiplied) {
-        clip_detected = clip_detected + 1
+      if rr_mul_hull_fallback_was_applied(base, form, multiplied) {
+        fallback_detected = fallback_detected + 1
       }
       form = multiplied
       let concrete = match rr_concrete(form) {
@@ -180,14 +180,14 @@ fn aa_power_search(
       }
     }
   }
-  { structures, samples, hits, clip_detected, }
+  { structures, samples, hits, fallback_detected, }
 }
 
 ///|
 test "AA shared-symbol product 1e7 has zero enclosure misses" {
   let summary = aa_product_search(4, 1000, 10000, 2026120905)
   println(
-    "AA product samples=\{summary.samples} hits=\{summary.hits} structures=\{summary.structures} clip_detected=\{summary.clip_detected}",
+    "AA product samples=\{summary.samples} hits=\{summary.hits} structures=\{summary.structures} fallback_detected=\{summary.fallback_detected}",
   )
   assert_true(summary.samples >= 10000000)
   assert_eq(summary.hits, 0)
@@ -197,7 +197,7 @@ test "AA shared-symbol product 1e7 has zero enclosure misses" {
 test "AA repeated self-multiplication keeps the shared-symbol enclosure" {
   let summary = aa_power_search(200, 100, 5, 2026121001)
   println(
-    "AA power samples=\{summary.samples} hits=\{summary.hits} structures=\{summary.structures} clip_detected=\{summary.clip_detected}",
+    "AA power samples=\{summary.samples} hits=\{summary.hits} structures=\{summary.structures} fallback_detected=\{summary.fallback_detected}",
   )
   assert_true(summary.samples >= 100000)
   assert_eq(summary.hits, 0)
