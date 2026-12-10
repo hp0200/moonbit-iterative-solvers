@@ -1,12 +1,23 @@
 # 验证判定契约
 
-本文固定 `verify_solution_with_credibility` 的三态判定语义。这里的
-`Certified` 与 `NotVerifiable` 是契约状态名；对应公开枚举的历史名称为：
+本文固定 `judge(A, b, x_hat, epsilon)` 的判定语义。终态类型只有两种：
+
+```text
+Judgment = Proven(Proof) | NotVerifiable(advice)
+Proof    = RefutationCertificate | EnclosureCertificate
+```
+
+没有第三种终态，也没有“无证书的终态”：任何路径都不能构造未被证明的接受或拒绝。
+历史 API `verify_solution_with_credibility` 仍返回三态报告，但它只是这一证明门的适配层：
+无匹配证书的 `NoContradictionFound` / `Rejected` 必须降级为
+`NotVerifiableFromResidual`，并把原因留在 `advice`。
+
+报告适配层中的历史名称为：
 
 | 契约状态 | 公开枚举 | 含义 |
 | --- | --- | --- |
-| `Certified` | `NoContradictionFound` | 候选自身存在满足阈值的严格误差上界证书 |
-| `Rejected` | `Rejected` | 候选自身存在超过阈值的严格误差下界证书 |
+| `Certified` | `NoContradictionFound` | 候选自身存在满足阈值的 `EnclosureCertificate` |
+| `Rejected` | `Rejected` | 候选自身存在超过阈值的 `RefutationCertificate` |
 | `NotVerifiable` | `NotVerifiableFromResidual` | 两条候选特定的严格证书都未作决定 |
 
 公开枚举名不改变本文谓词。`Certified` 仍不是正确性保证，只表示当前证伪层没有
@@ -135,6 +146,8 @@ NotVerifiable(x_hat)   <=> not Certified(x_hat) and not Rejected(x_hat)
    距离证书。候选位于最终框外既不是自动拒绝理由，也不能单独当作接受理由。
 4. 区间 Newton 满足 `K(X) subset int(X)`。这证明对应框内的存在性与唯一性前提，不等于
    证明任意候选接近真实解；候选参与和候选误差上界必须另外建立。
+5. 调用方供盒满足 `X_j intersect K_j(X) = empty`。这证明“您提供的盒内无解”，是盒级
+   附注，不产生候选判决，也不签发候选级拒绝证书。
 
 因此，“初始盒包含候选”既不是接受条件，也不是拒绝条件；“盒窄”同样不是接受条件。
 判定对象始终是候选 `x_hat`，不是调用方碰巧选择的初始盒。
@@ -172,87 +185,62 @@ r_(n+1) = next_up(next_up(r_n * (1 + eps_inf)) + delta0)
 
 ## 严格路径
 
-- 区间残差下界证书可产生候选特定的 `L(x_hat)`；证书可用且下界超过 `epsilon` 时，
-  前置门直接返回 `Rejected`。证书不可用时跳过该门，不得用近似值替代。
-- Neumann 级数严格上界可以产生候选特定的 `U(x_hat)`；上界不超过 `epsilon` 时返回
-  `Certified`。
-- Neumann 级数严格下界或候选包含于其中的区间矛盾可以产生候选特定的
-  `L(x_hat)`；下界超过 `epsilon` 时返回 `Rejected`。
-- Krawczyk 区间认证在 `ProvenBounded(B)` 后计算候选特定的端点误差上界
-  `U_enclosure(x_hat)`；只有该证书不超过 `epsilon` 时才参与 `Certified`。认证框是否
-  包含候选只影响迭代入口，不是接受条件。证书不成立时继续第二道严格路径，不得直接接受。
-- 无调用方初始盒且 Neumann 路径未决时，候选自认证膨胀可从 `x_hat` 自行生成认证框；
-  成功包围仍须通过同一个端点误差证书。该路径受 `kmax` 与 `Rmax` 双重预算约束，失败
-  只返回 `NotVerifiable`。
+- 区间残差下界证书是唯一的候选拒绝来源：证书可用且 `d_lower > epsilon` 时，签发
+  `RefutationCertificate`。证书不可用时跳过该门，不得用近似值替代。
+- Krawczyk / 自认证膨胀的 `ProvenBounded(B)` 计算候选端点上界
+  `U_enclosure(x_hat)`。只有 `U_enclosure(x_hat) <= epsilon` 且固定 naive 重放成功时，
+  才签发 `EnclosureCertificate`。认证框是否包含候选只影响迭代入口，不是接受条件。
+- κ 严格上界、κ 严格下界与调用方盒矛盾都不是终态证明来源：κ 链证书尚未实现，盒矛盾
+  只证明盒内无解。它们一律保留为 `NotVerifiable` + `advice`。
+- 默认判决链固定为 naive 重放 + 区间残差。affine 后端整体退出判决链，只能用于审计；
+  B5 冻结反例修复前不得恢复。
 
-若所有严格路径都只给出跨越阈值的区间、缺少候选特定证书，或输入使证书无法构造，则返回
-`NotVerifiable`。无效输入、非有限值和向外舍入失败同样失败关闭为 `NotVerifiable`，不得
-返回带 NaN 的 `Certified` 结果。
+若没有可重放的候选级证书，返回 `NotVerifiable`。无效输入、非有限值和向外舍入失败同样
+失败关闭为 `NotVerifiable`，不得返回带 NaN 的证明结果。
 
-## 自包含判定证书
+## 可重放证明门
 
-终态判定可以编译为自包含、可独立复核的证书。`NotVerifiable` 没有结论，因此永不签发
-证书。当前覆盖率不是 100%：签发范围只包括能由最小复核器独立重放的终态证明，即免 κ
-区间下界否决、Krawczyk/膨胀认证接受，以及能在固定 naive 算子上重放的 Newton 矛盾拒绝。
-没有可重放证明的旧严格路径仍保留原判定，但不得静默省略证书。
+`judge` 的终态只允许：
+
+```text
+Proven(RefutationCertificate)       断言 L(x_hat) > epsilon
+Proven(EnclosureCertificate)        断言 U(x_hat) <= epsilon
+NotVerifiable(advice)               不形成终态
+```
 
 ### 证书覆盖矩阵
 
-“可签发”表示该门禁路径的终态结论有最小复核器可重放的证书。“覆盖计数”全部来自测试
-实测：失败模式语料见 `src/verification/failure_mode_test.mbt`（固定 210 例），构造审计
-见 `src/verification/certificate_coverage_test.mbt`（κ 接受 30、Newton 拒绝 30），新矛盾
-语料见 `src/verification/contradiction_certificate_test.mbt`（12 例）。
+以下数字全部来自测试运行时计数器；没有终态可以在没有匹配证书时通过运行时适配层。
 
-| 门禁路径 | 终态 | 可签发 | 语料来源 | 覆盖计数 |
+| 门禁路径 | 终态 | 证书 | 语料来源 | 覆盖计数 |
 | --- | --- | --- | --- | ---: |
-| 前置免 κ 区间下界否决 | `Rejected` | 是（Refutation） | 失败模式 210 | 70 / 70 |
-| κ 严格下界（第二道） | `Rejected` | 否 | 失败模式 210 | 0 / 66 |
-| 区间 Newton 矛盾 | `Rejected` | 是（Contradiction） | 构造审计 30 + 新矛盾 12 | 42 / 42 |
-| 候选感知 / 自认证膨胀接受 | `Certified` | 是（Acceptance） | 失败模式 210 | 74 / 74 |
-| κ 严格上界接受 | `Certified` | 否 | 构造审计 30 | 0 / 30 |
-| 失败模式 210 有证终态合计 | — | — | 失败模式 210 | 144 / 210 |
-| 失败模式 210 无证终态缺口 | — | — | 失败模式 210 | 66 / 210 |
-| 构造审计有证终态合计 | — | — | Newton 30 + 新矛盾 12 | 42 / 42 |
-| 构造审计无证终态缺口 | — | — | κ 接受 30 | 30 / 30 |
+| 前置区间残差下界否决 | `Rejected` | `RefutationCertificate` | 失败模式明显档 | 70 / 70 |
+| 候选包围 / 自认证膨胀接受 | `Accepted` | `EnclosureCertificate` | 失败模式近真 70 + 中间 50 | 120 / 120 |
+| κ 严格下界（第二道） | 无终态 | 无（advice） | 构造审计 30 | 终态拒绝 0；advice 30 |
+| κ 严格上界 | 无终态 | 无（advice） | 构造审计 30 | 终态接受 0；随后 Enclosure 30 / 30 |
+| 调用方盒 Newton 矛盾 | 无终态 | `BoxExclusionWitness` | 构造审计 30 + 12 | 附注见证 42 / 42 |
+| 无证终态不变量 | — | — | `judge` 480 例 | 0 / 480 |
+| 声明错位不变量 | — | — | `judge` 480 例 | 0 / 480 |
+| 恶意供盒 × 近真候选 | 无终态 | 无 | `judge` 对抗语料 | 误杀 0 / 240 |
 
-本轮 `NoContradictionFound` 实际为 74 例（近真 70 + 中间档 4），另有前置否决拒绝
-70 例；因此 `certificate != None` 的终态合计 144 例。不能把这 144 例全部写成“接受”：
-其中接受 74 例、拒绝 70 例。中间档的 4 个接受（转置混淆 2、量化管线 2）逐例满足
+中间档的 50 个接受全部建立 `EnclosureCertificate`，逐例满足
 
 ```text
 true_error <= certificate.endpoint_error_upper <= threshold
 ```
 
-该台账由测试逐例打印并断言。
+其余 20 例为 `NotVerifiable`。失败模式明显档的 70 个拒绝全部建立可复核
+`RefutationCertificate`。`NotVerifiable` 永不携带证书。
 
-因此契约不能写成“终态判定必携带可重放证书”。缺口语义固定为：
+### 类型层的无证终态禁令
 
-- 无证书的终态报告必须显式保持 `certificate == None`；不得伪造空证书或把不可重放路径
-  标成已认证。
-- 无证书的接受报告必须在 `reason` 中包含
-  `该接受结论暂不可第三方重放`。
-- 无证书的 κ 严格下界拒绝必须在 `reason` 中包含
-  `该拒绝由 κ 严格下界判定，重放证明暂未纳入证书体系。`
-- 无证书的区间 Newton 矛盾拒绝必须在 `reason` 中包含
-  `该拒绝由 Newton 矛盾判定，但固定 naive 重放未能复现 X ∩ K(X) = ∅，暂不可第三方重放。`
-  该分支只覆盖仿射后端发现、但固定 naive 算子无法复现的矛盾；能复现的矛盾必须携带
-  Contradiction 证书，且不得再附加“不可重放”声明。
-- 其它无证拒绝保留通用声明 `该拒绝结论暂不可第三方重放`；不得用通用文案掩盖已知路径。
-- `NotVerifiable` 不附带上述终态声明，也永不携带证书。
+`Judgment` 只有 `Proven` 与 `NotVerifiable` 两个构造器，且 `Proven` 只能包装
+`RefutationCertificate` 或 `EnclosureCertificate`。因此不存在“无证明的接受/拒绝”这一
+类型值。旧 `CredibilityReport` 是适配层：若 `NoContradictionFound` 没有 `Acceptance`
+证书，或 `Rejected` 没有 `Refutation` 证书，运行时会把它降级为
+`NotVerifiableFromResidual`，并保留 `advice`。
 
-这遵循“承诺不大于行为”的规则：没有第三方可重放证明时，报告只声明判定结果本身，不声明
-证书覆盖。
-
-### 决策记录：第三类证书
-
-- **已实现（Newton 矛盾）**：复核器重放固定 naive Krawczyk 算子，检查证书盒 `X` 与
-  `K_naive(X)` 在至少一个分量上交集为空。该版本不新增算术组件，只复用接受证书已经使用的
-  同一个 Krawczyk 重放和区间交。
-- **仍不实现（κ 严格下界拒绝 / κ 严格上界接受）**：两类保持 `certificate == None` 并在
-  `reason` 中点名路径。下一阶段若纳入证书，需要把 Neumann 上界链并入复核器，TCB 显著
-  增长；在当前下游只要求拒绝结论可解释、不可重放状态可见时，不做该扩展。
-- **触发条件**：若下游需要把 κ 拒绝跨进程流转并独立复核，或 N5 要求拒绝证书覆盖率
-  100%，应先补 κ 证书，再修改本契约的覆盖率承诺。
+### 证书语义
 
 ### 接受证书
 
@@ -281,31 +269,33 @@ d_lower = next_down(r_lower / norm_upper) > epsilon
 
 伪造的盒、端点、上界、后端标签、阈值、候选或摘要都不能通过复核。
 
-### 矛盾拒绝证书
+### 盒排除见证
 
-矛盾证书携带完整的 `A`、`b`、近似逆 `R`、矛盾发生时的盒 `X`、固定 naive 算子重放出的
-`K_naive(X)` 端点，以及摘要。签发时从 `X` 重新计算固定 naive 图像：只要存在一个分量满足
+旧 `ContradictionCertificate` 仅作为盒排除见证保留。它携带完整的 `A`、`b`、近似逆 `R`、
+矛盾发生时的盒 `X`、固定 naive 算子重放出的 `K_naive(X)` 端点，以及摘要。签发时从
+`X` 重新计算固定 naive 图像：只要存在一个分量满足
 
 ```text
 X_j intersect K_j(X) = empty
 ```
 
-才签发证书；仿射后端发现、但固定 naive 算子无法复现的矛盾不签发，报告保持
-`certificate == None` 并点名不可重放路径。复核器逐位核对 `A`、`b`、`K` 端点与摘要，重算
-同一个 `K_naive(X)`，并要求同一分量交集为空。伪造的盒端点、`K` 端点、`R`、候选或摘要都
-不能通过复核。该证书证明 `X` 内无解，与触发本次判定的候选无关。
+才生成见证；仿射后端发现、但固定 naive 算子无法复现的矛盾不生成见证。复核器逐位核对
+`A`、`b`、`K` 端点与摘要，重算同一个 `K_naive(X)`，并要求同一分量交集为空。该见证只证明
+“您提供的盒内无解，仅供参考，不构成对候选的判定”，**不可独立支撑对候选的拒绝**。
+`judge` 永远不会把它放进 `Proof`。
 
 ### 复核器信任边界
 
 `verify_certificate` 只做位级输入一致性检查、固定区间乘加、固定的 naive Krawczyk 重放
-（接受检查严格包含，矛盾检查至少一个分量交集为空）与比较；它不运行膨胀循环、不选择
-后端、不运行 Neumann 估计或任何回退策略。
+（接受检查严格包含，盒排除见证检查至少一个分量交集为空）与比较；它不运行膨胀循环、
+不选择后端、不运行 Neumann 估计或任何回退策略。
 复核器仍必须信任其自身的区间算术、`Float` 向外舍入和固定 Krawczyk 公式。这只把可信
 计算基（TCB）从完整判定引擎缩小到最小复核器，并不把 TCB 归零。
 
 ## 回归含义
 
-同一候选在包含它的不同初始盒中必须得到一致判定。若一个包含候选的宽盒返回
-`Certified`，而同一候选在另一个包含盒中返回 `Rejected`，则至少有一个判定违反了本契约。
+同一候选的终态只能由候选级 `EnclosureCertificate` / `RefutationCertificate` 决定。
+调用方初始盒只影响迭代入口；盒矛盾只能作为 advice。若调用方提供恶意盒，使
+`X_j intersect K_j(X) = empty`，不得因此把误差仍小于阈值的候选判为 `Proven(Refutation)`。
 近真解哨兵 `x_hat = x` 在上界证书存在且 `U(x_hat) <= epsilon` 时不得被判为
-`Rejected`。
+`Proven(Refutation)`。
