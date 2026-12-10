@@ -37,6 +37,101 @@ priv struct CorpusRegistryEntry {
 }
 
 ///|
+priv struct CorpusKappaSummary {
+  seed : Int32
+  samples : Int32
+  invalid_cases : Int32
+  invalid_bound_issued : Int32
+  unsafe_accepts : Int32
+  replayable_assignments : Int32
+  first_assignment : String
+}
+
+///|
+/// Deterministic kappa singular/non-convergent corpus. Cases 0 and 1 violate
+/// the Neumann contract (`||I - A R|| >= 1`); the third mode is a finite
+/// control that keeps the generator from reporting only negative cases.
+fn corpus_kappa_singular(seed : Int32, count : Int32) -> CorpusKappaSummary {
+  let mut samples : Int32 = 0
+  let mut invalid_cases : Int32 = 0
+  let mut invalid_bound_issued : Int32 = 0
+  let mut unsafe_accepts : Int32 = 0
+  let mut replayable_assignments : Int32 = 0
+  let mut first_assignment = ""
+  let mut inverse : Array[Array[Float]] = [[0.0, 0.0], [0.0, 0.0]]
+  for index = 0; index < count; index = index + 1 {
+    let mode = (index + seed) % 3
+    let matrix : Array[Array[Float]] = if mode == 0 {
+      [[1.0, 1.0], [1.0, 1.0]]
+    } else if mode == 1 {
+      [[1.0, 0.0], [0.0, 1.0]]
+    } else {
+      [[2.0, 0.0], [0.0, 4.0]]
+    }
+    inverse = if mode == 0 {
+      [[1.0, 0.0], [0.0, 1.0]]
+    } else if mode == 1 {
+      [[0.0, 0.0], [0.0, 0.0]]
+    } else {
+      [[0.5, 0.0], [0.0, 0.25]]
+    }
+    let exact : Array[Float] = if mode == 0 {
+      [0.5, 0.5]
+    } else if mode == 1 {
+      [1.0, 2.0]
+    } else {
+      [1.0, 2.0]
+    }
+    let rhs = jt_matvec(matrix, exact)
+    let candidate : Array[Float] = [exact[0] + 1.0e-4, exact[1]]
+    let tolerance : Float = 1.0e-2
+    let invalid = mode == 0 || mode == 1
+    if invalid {
+      invalid_cases = invalid_cases + 1
+      match
+        @verification.KBoundEnclosureCertificate::issue(
+          matrix, rhs, candidate, inverse, tolerance,
+        ) {
+        Option::Some(_) => invalid_bound_issued = invalid_bound_issued + 1
+        Option::None => ()
+      }
+    }
+    let report = @verification.verify_solution_with_credibility(
+      matrix,
+      rhs,
+      candidate,
+      inverse_approx=inverse,
+      tolerance~,
+    )
+    if report.verdict.is_no_contradiction_found() {
+      match report.certificate {
+        Option::Some(_) => ()
+        Option::None => unsafe_accepts = unsafe_accepts + 1
+      }
+    }
+    let matrix_first = rr_float_array_text(matrix[0])
+    let matrix_second = rr_float_array_text(matrix[1])
+    let inverse_first = rr_float_array_text(inverse[0])
+    let inverse_second = rr_float_array_text(inverse[1])
+    let assignment = "seed=\{seed} index=\{index} mode=\{mode} A=[\{matrix_first};\{matrix_second}] b=\{rr_float_array_text(rhs)} x_hat=\{rr_float_array_text(candidate)} inverse=[\{inverse_first};\{inverse_second}] invalid=\{invalid}"
+    if first_assignment == "" {
+      first_assignment = assignment
+    }
+    replayable_assignments = replayable_assignments + 1
+    samples = samples + 1
+  }
+  {
+    seed,
+    samples,
+    invalid_cases,
+    invalid_bound_issued,
+    unsafe_accepts,
+    replayable_assignments,
+    first_assignment,
+  }
+}
+
+///|
 fn corpus_caller_adversarial(
   seed : Int32,
   count : Int32,
@@ -184,16 +279,23 @@ fn corpus_registry() -> Array[CorpusRegistryEntry] {
       ci_command: "moon test src/verification/corpus_registry_test.mbt --no-parallelize --filter \"RA corpus registry*\"",
       nightly_command: "moon test src/verification/corpus_registry_test.mbt --include-skipped --no-parallelize --filter \"Nightly related*\"",
     },
+    {
+      name: "kappa-singular",
+      ci_seed: 2026121002,
+      ci_command: "moon test src/verification/corpus_registry_test.mbt --no-parallelize --filter \"RA corpus registry*\"",
+      nightly_command: "moon test src/verification/corpus_registry_test.mbt --include-skipped --no-parallelize --filter \"Nightly kappa*\"",
+    },
   ]
 }
 
 ///|
-test "RA corpus registry exposes two replayable families" {
+test "RA corpus registry exposes three replayable families" {
   let registry = corpus_registry()
   println("CORPUS registry families=\{registry.length()}")
-  assert_eq(registry.length(), 2)
+  assert_eq(registry.length(), 3)
   assert_true(registry[0].name == "caller-adversarial")
   assert_true(registry[1].name == "related-symbols")
+  assert_true(registry[2].name == "kappa-singular")
   for entry in registry {
     println(
       "CORPUS family=\{entry.name} seed=\{entry.ci_seed} ci=\{entry.ci_command} nightly=\{entry.nightly_command}",
@@ -225,6 +327,17 @@ test "RA corpus registry exposes two replayable families" {
   assert_eq(related.power_hits, 0)
   assert_eq(related.fallback_active, 1779)
   assert_true(related.fallback_witness != "")
+  let kappa = corpus_kappa_singular(2026121002, 240)
+  println(
+    "CORPUS kappa seed=\{kappa.seed} samples=\{kappa.samples} invalid=\{kappa.invalid_cases} invalid_certificates=\{kappa.invalid_bound_issued} unsafe_accepts=\{kappa.unsafe_accepts} assignments=\{kappa.replayable_assignments}",
+  )
+  println("CORPUS kappa assignment=\{kappa.first_assignment}")
+  assert_eq(kappa.samples, 240)
+  assert_true(kappa.invalid_cases > 0)
+  assert_eq(kappa.invalid_bound_issued, 0)
+  assert_eq(kappa.unsafe_accepts, 0)
+  assert_eq(kappa.replayable_assignments, kappa.samples)
+  assert_true(kappa.first_assignment != "")
 }
 
 ///|
@@ -252,4 +365,17 @@ test "Nightly related-symbol expanded corpus" {
   assert_eq(summary.product_hits, 0)
   assert_eq(summary.power_samples, 1000000)
   assert_eq(summary.power_hits, 0)
+}
+
+///|
+#skip("nightly full corpus; run with --include-skipped and the Nightly filter")
+test "Nightly kappa singular expanded corpus" {
+  let summary = corpus_kappa_singular(2026121002, 2400)
+  println(
+    "CORPUS NIGHTLY kappa samples=\{summary.samples} invalid=\{summary.invalid_cases} invalid_certificates=\{summary.invalid_bound_issued} unsafe_accepts=\{summary.unsafe_accepts}",
+  )
+  assert_eq(summary.samples, 2400)
+  assert_eq(summary.invalid_bound_issued, 0)
+  assert_eq(summary.unsafe_accepts, 0)
+  assert_eq(summary.replayable_assignments, summary.samples)
 }
