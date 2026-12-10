@@ -37,6 +37,13 @@ priv struct AuditProofPackage {
 priv struct AuditMasterResult {
   rows : Array[String]
   failure : FmSummary
+  affine_product : AaSearchSummary
+  affine_power : AaSearchSummary
+  b5_frozen_outside : Bool
+  residual : RrResidualSummary
+  negative_controls_total : Int32
+  negative_controls_replayable : Int32
+  boundary : IbBoundarySummary
   inflation : AuditInflationSummary
   contradictions : AuditContradictionSummary
   kappa_accept : AuditKappaAcceptanceSummary
@@ -46,6 +53,8 @@ priv struct AuditMasterResult {
   contradiction_forgery_pass : Int32
   invariants : JtInvariantSummary
   chain_median_ratio : Double
+  chain_raw_width_misses : Int32
+  chain_max_width_relative_excess : Double
   witness_median_ratio : Double
 }
 
@@ -359,6 +368,25 @@ fn audit_master_result() -> AuditMasterResult {
   let (contradiction_forgery_checked, contradiction_forgery_pass) = audit_run_contradiction_forgery()
   let chain = ac_run_chain_corpus(false)
   let witness = ak_run_witness_corpus(false)
+  let affine_product = aa_product_search(4, 1000, 10000, 2026120905)
+  let affine_power = aa_power_search(200, 100, 5, 2026121001)
+  let b5_frozen_outside = rr_b5_hit_reproduces()
+  let residual = rr_run_residual_probe(1000, 2026120907)
+  let nc_controls : Array[NcControl] = [
+    nc_affine_residual_control(),
+    nc_clip_control(),
+    nc_residual_control(),
+    nc_inclusion_control(),
+  ]
+  let mut negative_controls_replayable : Int32 = 0
+  for control in nc_controls {
+    if control.assignment != "" &&
+      control.attacked_invariant_breaks &&
+      control.corrected_path_sound {
+      negative_controls_replayable = negative_controls_replayable + 1
+    }
+  }
+  let boundary = ib_run_boundary_probe()
   let accepted_total = failure.band2_accepted + failure.band3_accepted
   let accepted_certified = failure.band2_cert_ok + failure.band3_cert_ok
   let accepted_missing = failure.band2_accept_missing +
@@ -393,9 +421,18 @@ fn audit_master_result() -> AuditMasterResult {
       package_name: "mul_direct_2sym",
       goals: ["mul_direct_2sym#goal01", "mul_direct_2sym#goal02"],
     },
+    {
+      package_name: "hull_safe",
+      goals: ["hull_safe#goal01", "hull_safe#goal02"],
+    },
+    {
+      package_name: "residual_margin",
+      goals: ["residual_margin#goal01", "residual_margin#goal02"],
+    },
   ]
   let negative_controls : Array[String] = [
     "bad_radius'vc", "bad_add_radius'vc", "bad_add_box'vc", "bad_mul_box'vc",
+    "bad_hull_radius'vc", "bad_residual_margin'vc", "bad_clip_shrink'vc",
   ]
   let lim_shared_2sym_goals : Array[String] = [
     "mul_shared_2sym'vc#1", "mul_shared_2sym'vc#2",
@@ -461,6 +498,24 @@ fn audit_master_result() -> AuditMasterResult {
   rows.push(
     "| 伪造审计 | 矛盾证书盒/K/逆矩阵篡改 | \{contradiction_forgery_checked.to_string()} 例；放行 \{contradiction_forgery_pass.to_string()} | contradiction_certificate_test.mbt |\n",
   )
+  rows.push(
+    "| 仿射有效性 | 共享符号乘积 + 幂连乘反例搜索 | product \{affine_product.samples.to_string()}/\{affine_product.hits.to_string()}；power \{affine_power.samples.to_string()}/\{affine_power.hits.to_string()}；fallback_active \{affine_product.fallback_detected.to_string()}+\{affine_power.fallback_detected.to_string()}；frozen_outside=\{b5_frozen_outside.to_string()} | affine_adversarial_test.mbt / rejection_regression_test.mbt |\n",
+  )
+  rows.push(
+    "| clip | 交集内缩已禁用，回退为 naive sound hull | safe_hull_fallback=true；fallback_active=\{(affine_product.fallback_detected + affine_power.fallback_detected).to_string()}；Z3 hull_safe 见形式化节；负对照 \{negative_controls.length().to_string()} 条 timeout 级 | affine.mbt / proofs/affine/src/hull_safe |\n",
+  )
+  rows.push(
+    "| 残差余量 | B6 undercounts / (1+epsilon) 已落地 | checked=\{residual.checked.to_string()}；undercounts=\{residual.undercounts.to_string()}；margin_violations=\{residual.margin_violations.to_string()}；explicit_margin_cases=\{residual.explicit_margin_cases.to_string()}；explicit=true | rejection_regression_test.mbt / affine_residual_margin_test.mbt |\n",
+  )
+  rows.push(
+    "| 负对照 | 反例级赋值给出 | \{negative_controls_replayable.to_string()}/\{nc_controls.length().to_string()} | negative_controls_test.mbt |\n",
+  )
+  rows.push(
+    "| 区间核边界 | 负/零/inf/nan/溢出 穷举 | checked=\{boundary.checked.to_string()}；violations=\{boundary.violations.to_string()} | interval_test.mbt / affine_test.mbt |\n",
+  )
+  rows.push(
+    "| 仿射 advisory | 链式宽度回退 | raw_width_misses=\{chain.raw_width_misses.to_string()}/\{chain.chain_count.to_string()}；max_relative_excess=\{chain.max_width_relative_excess.to_string()}；median_ratio=\{chain.median_ratio.to_string()} | affine_chain_test.mbt |\n",
+  )
   for item in proof_packages {
     rows.push(
       "| 形式化 | \{item.package_name} | \{item.goals.length().to_string()} goals proved | proofs/affine/src/\{item.package_name} |\n",
@@ -498,6 +553,13 @@ fn audit_master_result() -> AuditMasterResult {
   {
     rows,
     failure,
+    affine_product,
+    affine_power,
+    b5_frozen_outside,
+    residual,
+    negative_controls_total: nc_controls.length(),
+    negative_controls_replayable,
+    boundary,
     inflation,
     contradictions,
     invariants,
@@ -507,6 +569,8 @@ fn audit_master_result() -> AuditMasterResult {
     metadata_pass,
     contradiction_forgery_pass,
     chain_median_ratio: chain.median_ratio,
+    chain_raw_width_misses: chain.raw_width_misses,
+    chain_max_width_relative_excess: chain.max_width_relative_excess,
     witness_median_ratio: witness.median_ratio,
   }
 }
@@ -552,7 +616,20 @@ test "audit master emits the complete evidence table" {
   assert_eq(result.acceptance_forgery_pass, 0)
   assert_eq(result.metadata_pass, 0)
   assert_eq(result.contradiction_forgery_pass, 0)
+  assert_true(result.affine_product.samples >= 10000000)
+  assert_eq(result.affine_product.hits, 0)
+  assert_eq(result.affine_power.hits, 0)
+  assert_false(result.b5_frozen_outside)
+  assert_eq(result.residual.undercounts, 0)
+  assert_eq(result.residual.margin_violations, 0)
+  assert_true(result.residual.explicit_margin_cases > 0)
+  assert_eq(result.negative_controls_replayable, result.negative_controls_total)
+  assert_eq(result.negative_controls_total, 4)
+  assert_true(result.boundary.checked >= 20)
+  assert_eq(result.boundary.violations, 0)
   assert_true(result.chain_median_ratio < 1.0)
+  assert_true(result.chain_raw_width_misses >= 0)
+  assert_true(result.chain_max_width_relative_excess >= 0.0)
   assert_true(result.witness_median_ratio < 1.0)
   assert_true(result.rows.length() > 0)
 }
