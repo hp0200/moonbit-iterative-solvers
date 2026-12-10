@@ -15,10 +15,7 @@ fn interval_result_is_invalid(
 
 ///|
 fn interval_vector_result_is_invalid(
-  result : Result[
-    @verification.IntervalVector,
-    @verification.IntervalError,
-  ],
+  result : Result[@verification.IntervalVector, @verification.IntervalError],
 ) -> Bool {
   match result {
     Err(@verification.IntervalError::InvalidInterval) => true
@@ -126,11 +123,13 @@ fn ib_run_boundary_probe() -> IbBoundarySummary {
   ]
   checked = checked + 1
   if !interval_vector_result_is_invalid(
-    @verification.interval_matvec(
-      malformed_matrix,
-      @verification.IntervalVector::new([@verification.Interval::new(1.0, 1.0)]),
-    ),
-  ) {
+      @verification.interval_matvec(
+        malformed_matrix,
+        @verification.IntervalVector::new([
+          @verification.Interval::new(1.0, 1.0),
+        ]),
+      ),
+    ) {
     violations = violations + 1
   }
   let extreme = @verification.IntervalVector::new([
@@ -292,7 +291,9 @@ test "interval signed zero and subnormal boundaries stay enclosed" {
     Ok(value) => value
     Err(_) => abort("subnormal interval addition failed")
   }
-  assert_true(interval_contains(tiny_sum, minimum_subnormal + minimum_subnormal))
+  assert_true(
+    interval_contains(tiny_sum, minimum_subnormal + minimum_subnormal),
+  )
   assert_false(tiny_product.lower.is_nan() || tiny_product.upper.is_nan())
   assert_false(tiny_sum.lower.is_nan() || tiny_sum.upper.is_nan())
 }
@@ -319,27 +320,33 @@ test "interval matrix-vector boundary inputs fail closed" {
   let malformed_matrix : Array[Array[@verification.Interval]] = [
     [@verification.Interval::new(nan, nan)],
   ]
-  assert_true(interval_vector_result_is_invalid(
-    @verification.interval_matvec(malformed_matrix, valid_vector),
-  ))
+  assert_true(
+    interval_vector_result_is_invalid(
+      @verification.interval_matvec(malformed_matrix, valid_vector),
+    ),
+  )
   let overflow_matrix : Array[Array[@verification.Interval]] = [
     [@verification.Interval::new(maximum, maximum)],
   ]
   let large_vector = @verification.IntervalVector::new([
     @verification.Interval::new(2.0, 2.0),
   ])
-  assert_true(interval_vector_result_is_invalid(
-    @verification.interval_matvec(overflow_matrix, large_vector),
-  ))
+  assert_true(
+    interval_vector_result_is_invalid(
+      @verification.interval_matvec(overflow_matrix, large_vector),
+    ),
+  )
   let valid_matrix : Array[Array[@verification.Interval]] = [
     [@verification.Interval::new(1.0, 1.0)],
   ]
   let invalid_vector = @verification.IntervalVector::new([
     @verification.Interval::new(infinity, infinity),
   ])
-  assert_true(interval_vector_result_is_invalid(
-    @verification.interval_matvec(valid_matrix, invalid_vector),
-  ))
+  assert_true(
+    interval_vector_result_is_invalid(
+      @verification.interval_matvec(valid_matrix, invalid_vector),
+    ),
+  )
 }
 
 ///|
