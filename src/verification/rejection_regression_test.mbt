@@ -410,11 +410,12 @@ fn rr_truth_product(
 }
 
 ///|
-// The clipping branch rewrites the linear coefficients to zero and replaces the
-// last coefficient by the clipped radius. For a nonzero-center product with a
-// nonzero expected linear term, observing all original linear slots as zero is
-// therefore a black-box witness that clipping actually ran.
-fn rr_clip_was_applied(
+// The sound hull fallback rewrites the linear coefficients to zero and
+// replaces the last coefficient by the hull radius. For a nonzero-center
+// product with a nonzero expected linear term, observing all original linear
+// slots as zero is therefore a black-box witness that the fallback ran. This is
+// not clipping: the fallback is exactly the independently proved naive hull.
+fn rr_mul_hull_fallback_was_applied(
   left : @verification.AffineForm,
   right : @verification.AffineForm,
   product : @verification.AffineForm,
@@ -440,7 +441,7 @@ priv struct RrProductSummary {
   samples : Int32
   hits : Int32
   build_errors : Int32
-  clip_detected : Int32
+  fallback_detected : Int32
 }
 
 ///|
@@ -502,7 +503,7 @@ fn rr_run_product_family(
   let mut samples : Int32 = 0
   let mut hits : Int32 = 0
   let mut build_errors : Int32 = 0
-  let mut clip_detected : Int32 = 0
+  let mut fallback_detected : Int32 = 0
   for index = 0; index < structures; index = index + 1 {
     let pair = match rr_make_pair(family, seed, index) {
       Some(value) => value
@@ -523,8 +524,8 @@ fn rr_run_product_family(
       build_errors = build_errors + 1
       continue
     }
-    if rr_clip_was_applied(left, right, product) {
-      clip_detected = clip_detected + 1
+    if rr_mul_hull_fallback_was_applied(left, right, product) {
+      fallback_detected = fallback_detected + 1
     }
     let concrete = match rr_concrete(product) {
       Some(value) => value
@@ -554,7 +555,7 @@ fn rr_run_product_family(
       }
     }
   }
-  { samples, hits, build_errors, clip_detected, }
+  { samples, hits, build_errors, fallback_detected, }
 }
 
 ///|
@@ -792,7 +793,7 @@ test "B5[r3-affine] affine enclosure search has zero live hits" {
     "B5 frozen counterexample seed=2026128713 sample=14695 epsilon=-1 left_center=-1.9917582 right_center=2.4172008 left_coeffs=[-1.9608669] right_coeffs=[2.1324787] truth=\{frozen_truth} interval=[\{frozen_concrete.lower},\{frozen_concrete.upper}] outside=\{frozen_hit}",
   )
   let shared = rr_run_product_family(1, 100, 1000, 2026120901)
-  let clip = rr_run_product_family(2, 100, 1000, 2026120902)
+  let fallback = rr_run_product_family(2, 100, 1000, 2026120902)
   let near_zero = rr_run_product_family(3, 100, 1000, 2026120903)
   let random_shared = rr_run_product_family(4, 100, 1000, 2026120904)
   let full_random = rr_run_product_family(4, 1000, 10000, 2026120905)
@@ -800,59 +801,59 @@ test "B5[r3-affine] affine enclosure search has zero live hits" {
     100, 1000, 2026120906,
   )
   println(
-    "B5 shared samples=\{shared.samples} hits=\{shared.hits} errors=\{shared.build_errors} clip=\{shared.clip_detected}",
+    "B5 shared samples=\{shared.samples} hits=\{shared.hits} errors=\{shared.build_errors} fallback=\{shared.fallback_detected}",
   )
   println(
-    "B5 clip-target samples=\{clip.samples} hits=\{clip.hits} errors=\{clip.build_errors} clip_active=\{clip.clip_detected}",
+    "B5 fallback-target samples=\{fallback.samples} hits=\{fallback.hits} errors=\{fallback.build_errors} fallback_active=\{fallback.fallback_detected}",
   )
   println(
-    "B5 near-zero samples=\{near_zero.samples} hits=\{near_zero.hits} errors=\{near_zero.build_errors} clip=\{near_zero.clip_detected}",
+    "B5 near-zero samples=\{near_zero.samples} hits=\{near_zero.hits} errors=\{near_zero.build_errors} fallback=\{near_zero.fallback_detected}",
   )
   println(
-    "B5 random-shared samples=\{random_shared.samples} hits=\{random_shared.hits} errors=\{random_shared.build_errors} clip=\{random_shared.clip_detected}",
+    "B5 random-shared samples=\{random_shared.samples} hits=\{random_shared.hits} errors=\{random_shared.build_errors} fallback=\{random_shared.fallback_detected}",
   )
   println(
-    "B5 full-random samples=\{full_random.samples} hits=\{full_random.hits} errors=\{full_random.build_errors} clip=\{full_random.clip_detected} structures=1000 samples_per_structure=10000 seed=2026120905",
+    "B5 full-random samples=\{full_random.samples} hits=\{full_random.hits} errors=\{full_random.build_errors} fallback=\{full_random.fallback_detected} structures=1000 samples_per_structure=10000 seed=2026120905",
   )
   println(
     "B5 chain depth=\{chain_min}..\{chain_max} samples=\{chain_samples} hits=\{chain_hits} errors=\{chain_errors} chains=100 samples_per_chain=1000",
   )
   println(
-    "B5 generator parameters: pool=1..3 product, pool=2..4 chain, coefficient magnitude=0.5..2.5, centers=shared:2.5 near-zero:1e-12 clip:1.5",
+    "B5 generator parameters: pool=1..3 product, pool=2..4 chain, coefficient magnitude=0.5..2.5, centers=shared:2.5 near-zero:1e-12 fallback:1.5",
   )
   let total_samples = shared.samples +
-    clip.samples +
+    fallback.samples +
     near_zero.samples +
     random_shared.samples +
     full_random.samples +
     chain_samples
   let total_hits = shared.hits +
-    clip.hits +
+    fallback.hits +
     near_zero.hits +
     random_shared.hits +
     full_random.hits +
     chain_hits
   let total_errors = shared.build_errors +
-    clip.build_errors +
+    fallback.build_errors +
     near_zero.build_errors +
     random_shared.build_errors +
     full_random.build_errors +
     chain_errors
   println(
-    "B5 totals samples=\{total_samples} hits=\{total_hits} errors=\{total_errors} clip_active=\{clip.clip_detected + random_shared.clip_detected + full_random.clip_detected}",
+    "B5 totals samples=\{total_samples} hits=\{total_hits} errors=\{total_errors} fallback_active=\{fallback.fallback_detected + random_shared.fallback_detected + full_random.fallback_detected}",
   )
   println(
-    "B5 zero-hit archive; unsafe intersection clip replaced by the naive sound hull fallback; frozen old hit outside=\{frozen_hit}",
+    "B5 zero-hit archive; clip disabled; unsafe intersection replaced by the naive sound hull fallback; frozen old hit outside=\{frozen_hit}",
   )
   assert_true(shared.samples >= 100000)
-  assert_true(clip.samples >= 100000)
+  assert_true(fallback.samples >= 100000)
   assert_true(near_zero.samples >= 100000)
   assert_true(random_shared.samples >= 100000)
   assert_true(full_random.samples >= 10000000)
   assert_true(chain_samples >= 100000)
   assert_true(chain_min >= 4)
   assert_true(chain_max <= 6)
-  assert_true(clip.clip_detected > 0)
+  assert_true(fallback.fallback_detected > 0)
   assert_eq(total_errors, 0)
   assert_eq(total_hits, 0)
   assert_false(frozen_hit)
@@ -861,7 +862,7 @@ test "B5[r3-affine] affine enclosure search has zero live hits" {
 ///|
 priv struct RrResidualSummary {
   checked : Int32
-  skipped_clipped : Int32
+  skipped_fallback_hulls : Int32
   undercounts : Int32
   margin_violations : Int32
   explicit_margin_cases : Int32
@@ -875,7 +876,7 @@ priv struct RrResidualSummary {
 fn rr_run_residual_probe(cases : Int32, seed : Int32) -> RrResidualSummary {
   let epsilon = 1.1920928955078125e-7
   let mut checked : Int32 = 0
-  let mut skipped_clipped : Int32 = 0
+  let mut skipped_fallback_hulls : Int32 = 0
   let mut undercounts : Int32 = 0
   let mut margin_violations : Int32 = 0
   let mut explicit_margin_cases : Int32 = 0
@@ -909,8 +910,8 @@ fn rr_run_residual_probe(cases : Int32, seed : Int32) -> RrResidualSummary {
       Some(value) => value
       None => continue
     }
-    if rr_clip_was_applied(left, right, product) {
-      skipped_clipped = skipped_clipped + 1
+    if rr_mul_hull_fallback_was_applied(left, right, product) {
+      skipped_fallback_hulls = skipped_fallback_hulls + 1
       continue
     }
     let mut reference = 0.0
@@ -956,7 +957,7 @@ fn rr_run_residual_probe(cases : Int32, seed : Int32) -> RrResidualSummary {
   }
   {
     checked,
-    skipped_clipped,
+    skipped_fallback_hulls,
     undercounts,
     margin_violations,
     explicit_margin_cases,
@@ -981,12 +982,12 @@ test "B6[r3-residual] explicit 1+epsilon margin dominates the exact residual" {
     0.0
   }
   println(
-    "B6 checked=\{summary.checked} skipped_clipped=\{summary.skipped_clipped} undercounts=\{summary.undercounts} undercount_ratio=\{undercount_ratio} margin_violations=\{summary.margin_violations} explicit_margin_cases=\{summary.explicit_margin_cases} no_numeric_margin=\{summary.no_numeric_margin}",
+    "B6 checked=\{summary.checked} skipped_fallback_hulls=\{summary.skipped_fallback_hulls} undercounts=\{summary.undercounts} undercount_ratio=\{undercount_ratio} margin_violations=\{summary.margin_violations} explicit_margin_cases=\{summary.explicit_margin_cases} no_numeric_margin=\{summary.no_numeric_margin}",
   )
   println(
     "B6 explicit_1_plus_epsilon_absorption=true below_relative_guard=\{summary.below_relative_guard} min_ratio=\{summary.min_ratio} max_ratio=\{summary.max_ratio}",
   )
-  assert_eq(summary.checked + summary.skipped_clipped, 1000)
+  assert_eq(summary.checked + summary.skipped_fallback_hulls, 1000)
   assert_eq(summary.undercounts, 0)
   assert_eq(summary.margin_violations, 0)
   assert_eq(summary.explicit_margin_cases, summary.checked)
