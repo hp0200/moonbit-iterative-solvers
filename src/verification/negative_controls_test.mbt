@@ -109,8 +109,7 @@ fn nc_affine_residual_control() -> NcControl {
   let corrected = nc_contains(current, truth)
   {
     name: "affine-validity",
-    assignment:
-      "x=center0+1*eps, epsilon=0, truth=0, residual-free interval=[0.5,0.5], current interval=[\{current.lower},\{current.upper}]",
+    assignment: "x=center0+1*eps, epsilon=0, truth=0, residual-free interval=[0.5,0.5], current interval=[\{current.lower},\{current.upper}]",
     attacked_invariant_breaks: attacked_breaks,
     corrected_path_sound: corrected,
   }
@@ -143,8 +142,7 @@ fn nc_clip_control() -> NcControl {
   let corrected = nc_contains(current, truth)
   {
     name: "clip-safety",
-    assignment:
-      "left_center=-1.9917582 left_coeffs=[-1.9608669] right_center=2.4172008 right_coeffs=[2.1324787] epsilon=-1 truth=\{truth} old_clip=[-17.983183,-0.008795737] current=[\{current.lower},\{current.upper}]",
+    assignment: "left_center=-1.9917582 left_coeffs=[-1.9608669] right_center=2.4172008 right_coeffs=[2.1324787] epsilon=-1 truth=\{truth} old_clip=[-17.983183,-0.008795737] current=[\{current.lower},\{current.upper}]",
     attacked_invariant_breaks: attacked_breaks,
     corrected_path_sound: corrected,
   }
@@ -200,14 +198,16 @@ fn nc_find_residual_hit(seed : Int32, cases : Int32) -> NcResidualHit? {
     }
     let left = match
       @verification.AffineForm::new(
-        Float::from_double(rr_unit(seed, index, 41) * 2.0), left_coeffs,
+        Float::from_double(rr_unit(seed, index, 41) * 2.0),
+        left_coeffs,
       ) {
       Ok(value) => value
       Err(_) => continue
     }
     let right = match
       @verification.AffineForm::new(
-        Float::from_double(rr_unit(seed, index, 43) * 2.0), right_coeffs,
+        Float::from_double(rr_unit(seed, index, 43) * 2.0),
+        right_coeffs,
       ) {
       Ok(value) => value
       Err(_) => continue
@@ -221,8 +221,8 @@ fn nc_find_residual_hit(seed : Int32, cases : Int32) -> NcResidualHit? {
     }
     let mut center = left.center.to_double() * right.center.to_double()
     for i = 0; i < pool_size; i = i + 1 {
-      center = center + 0.5 * left_coeffs[i].to_double() *
-        right_coeffs[i].to_double()
+      center = center +
+        0.5 * left_coeffs[i].to_double() * right_coeffs[i].to_double()
     }
     let rounded_center = nc_round_outward(Float::from_double(center))
     let gap = Double::abs(rounded_center.to_double() - center)
@@ -269,8 +269,7 @@ fn nc_residual_control() -> NcControl {
     hit.absorbed.to_double() >= hit.exact
   {
     name: "residual-margin",
-    assignment:
-      "seed=\{hit.seed} index=\{hit.index} left_coeffs=\{rr_float_array_text(hit.left_coeffs)} right_coeffs=\{rr_float_array_text(hit.right_coeffs)} exact=\{hit.exact} raw=\{hit.raw} factor=\{hit.factor} factored=\{hit.factored} absorbed=\{hit.absorbed}",
+    assignment: "seed=\{hit.seed} index=\{hit.index} left_coeffs=\{rr_float_array_text(hit.left_coeffs)} right_coeffs=\{rr_float_array_text(hit.right_coeffs)} exact=\{hit.exact} raw=\{hit.raw} factor=\{hit.factor} factored=\{hit.factored} absorbed=\{hit.absorbed}",
     attacked_invariant_breaks: attacked_breaks,
     corrected_path_sound: corrected,
   }
@@ -297,8 +296,7 @@ fn nc_inclusion_control() -> NcControl {
     image.values[0].upper < box.values[0].lower
   {
     name: "inclusion-predicate",
-    assignment:
-      "A=[[1]] b=[0] X=[1,2] R=[[1]] K(X)=[\{image.values[0].lower},\{image.values[0].upper}] disjoint=\{disjoint}",
+    assignment: "A=[[1]] b=[0] X=[1,2] R=[[1]] K(X)=[\{image.values[0].lower},\{image.values[0].upper}] disjoint=\{disjoint}",
     attacked_invariant_breaks: disjoint,
     corrected_path_sound: disjoint,
   }
