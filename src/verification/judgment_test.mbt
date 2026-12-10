@@ -94,10 +94,15 @@ fn jt_observe_judgment(
             misaligned = 1
           }
         }
-        Enclosure(_) => {
+        Enclosure(value) => {
           enclosures = 1
-          if proof.claim() != @verification.enclosure_claim ||
-            true_error > tolerance {
+          let claim_aligned = match value.acceptance.kappa_bound {
+            Option::Some(kappa) =>
+              proof.claim() == @verification.kappa_bound_claim &&
+              kappa.absolute_error_upper <= kappa.threshold
+            Option::None => proof.claim() == @verification.enclosure_claim
+          }
+          if !claim_aligned || true_error > tolerance {
             misaligned = 1
           }
         }

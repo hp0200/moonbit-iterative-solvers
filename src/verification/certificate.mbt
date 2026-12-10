@@ -17,6 +17,47 @@ pub fn CertificateBackend::label(self : CertificateBackend) -> String {
 }
 
 ///|
+/// Fixed declaration carried by a kappa-bound enclosure certificate.
+pub let kappa_bound_claim : String = "κ̄ 为 Neumann 严格条件数上界；令 rho = κ̄·res/‖b‖∞，则 ‖x̂−x*‖∞ <= rho·‖x̂‖∞/(1−rho) <= tolerance；res 为向外舍入区间残差上界，整条链与 naive 接受证书共同重放。"
+
+///|
+/// Replay a kappa-bound evidence object against the enclosing acceptance
+/// certificate. This is the public, minimal entry point for consumers that
+/// already hold the acceptance wrapper and want to check the embedded chain.
+pub fn KBoundEnclosureCertificate::verify(
+  self : KBoundEnclosureCertificate,
+  acceptance : AcceptanceCertificate,
+  matrix : Array[Array[Float]],
+  rhs : Array[Float],
+  candidate : Array[Float],
+) -> Bool {
+  verify_kappa_bound_certificate(self, acceptance, matrix, rhs, candidate)
+}
+
+///|
+/// Replayable kappa-bound evidence embedded in an acceptance certificate.
+///
+/// The certificate does not replace the naive Krawczyk acceptance proof. It
+/// records the strict Neumann chain that produced the same accepted candidate:
+/// `kappa_upper` from `compute_kappa_upper`, interval residual and RHS norm
+/// components from `strict_error_upper_bound_details`, and the relative-to-
+/// absolute conversion
+/// `e <= rho * ||x|| <= rho * (||x_hat|| + e) => e <= rho*||x_hat||/(1-rho)`.
+/// All products and divisions are rounded outward. A verifier replays this
+/// chain and the embedded naive acceptance certificate; it never trusts the
+/// summary alone.
+pub struct KBoundEnclosureCertificate {
+  kappa_upper : Float
+  residual_upper : Float
+  rhs_norm_lower : Float
+  relative_error_upper : Float
+  candidate_norm : Float
+  absolute_error_upper : Float
+  threshold : Float
+  summary : String
+}
+
+///|
 /// Self-contained acceptance certificate for a bounded Krawczyk enclosure.
 ///
 /// `box` is the strict-inclusion pre-image `X` for which `K(X) subset int(X)`.
@@ -39,6 +80,7 @@ pub struct AcceptanceCertificate {
   threshold : Float
   backend : CertificateBackend
   summary : String
+  kappa_bound : KBoundEnclosureCertificate?
 }
 
 ///|
@@ -110,6 +152,161 @@ fn certificate_copy_box(box : IntervalVector) -> IntervalVector {
     result[i] = Interval::new(box.values[i].lower, box.values[i].upper)
   }
   IntervalVector::new(result)
+}
+
+///|
+fn kappa_candidate_norm(candidate : Array[Float]) -> Float? {
+  let mut norm : Float = 0.0
+  for value in candidate {
+    if !is_finite(value) {
+      return None
+    }
+    let magnitude = next_up(Float::abs(value))
+    if !is_finite(magnitude) {
+      return None
+    }
+    if magnitude > norm {
+      norm = magnitude
+    }
+  }
+  Some(norm)
+}
+
+///|
+pub fn kappa_absolute_error_upper(
+  relative_error_upper : Float,
+  candidate_norm : Float,
+) -> Float {
+  if !is_finite(relative_error_upper) ||
+    !is_finite(candidate_norm) ||
+    relative_error_upper < 0.0 ||
+    candidate_norm < 0.0 {
+    return positive_infinity()
+  }
+  if relative_error_upper == 0.0 {
+    return 0.0
+  }
+  if relative_error_upper >= 1.0 {
+    return positive_infinity()
+  }
+  let numerator = next_up(relative_error_upper * candidate_norm)
+  let denominator = next_down(1.0 - relative_error_upper)
+  if !is_finite(numerator) || !is_finite(denominator) || denominator <= 0.0 {
+    return positive_infinity()
+  }
+  let quotient = next_up(numerator / denominator)
+  if is_finite(quotient) {
+    quotient
+  } else {
+    positive_infinity()
+  }
+}
+
+///|
+fn kappa_bound_summary(
+  kappa_upper : Float,
+  residual_upper : Float,
+  rhs_norm_lower : Float,
+  relative_error_upper : Float,
+  candidate_norm : Float,
+  absolute_error_upper : Float,
+  threshold : Float,
+) -> String {
+  "kappa-bound|claim=\{kappa_bound_claim}|kappa_upper=\{kappa_upper.to_string()}|residual_upper=\{residual_upper.to_string()}|rhs_norm_lower=\{rhs_norm_lower.to_string()}|relative_upper=\{relative_error_upper.to_string()}|candidate_norm=\{candidate_norm.to_string()}|absolute_upper=\{absolute_error_upper.to_string()}|threshold=\{threshold.to_string()}"
+}
+
+///|
+/// Raw constructor used by issuance and by forgery tests.
+pub fn KBoundEnclosureCertificate::new(
+  kappa_upper : Float,
+  residual_upper : Float,
+  rhs_norm_lower : Float,
+  relative_error_upper : Float,
+  candidate_norm : Float,
+  absolute_error_upper : Float,
+  threshold : Float,
+  summary : String,
+) -> KBoundEnclosureCertificate {
+  {
+    kappa_upper,
+    residual_upper,
+    rhs_norm_lower,
+    relative_error_upper,
+    candidate_norm,
+    absolute_error_upper,
+    threshold,
+    summary,
+  }
+}
+
+///|
+/// Issue a kappa-bound certificate only when every replayable component is
+/// available and the absolute candidate-error bound is at most the threshold.
+/// Failure returns `None`; callers must retain the ordinary candidate
+/// enclosure rather than accepting on a partial kappa computation.
+pub fn KBoundEnclosureCertificate::issue(
+  matrix : Array[Array[Float]],
+  rhs : Array[Float],
+  candidate : Array[Float],
+  inverse_approx : Array[Array[Float]],
+  threshold : Float,
+) -> KBoundEnclosureCertificate? {
+  if !is_finite(threshold) || threshold < 0.0 {
+    return None
+  }
+  let kappa_upper = match compute_kappa_upper(matrix, inverse_approx) {
+    Option::Some(value) => value
+    Option::None => return None
+  }
+  if !is_finite(kappa_upper) || kappa_upper < 1.0 {
+    return None
+  }
+  let details = match
+    strict_error_upper_bound_details(
+      matrix, rhs, candidate, inverse_approx, kappa_upper,
+    ) {
+    Option::Some(value) => value
+    Option::None => return None
+  }
+  let candidate_norm = match kappa_candidate_norm(candidate) {
+    Option::Some(value) => value
+    Option::None => return None
+  }
+  let absolute_error_upper = kappa_absolute_error_upper(
+    details.relative_error_upper,
+    candidate_norm,
+  )
+  if !is_finite(absolute_error_upper) || absolute_error_upper > threshold {
+    return None
+  }
+  Some(
+    KBoundEnclosureCertificate::new(
+      kappa_upper,
+      details.residual_upper,
+      details.rhs_norm_lower,
+      details.relative_error_upper,
+      candidate_norm,
+      absolute_error_upper,
+      threshold,
+      kappa_bound_summary(
+        kappa_upper,
+        details.residual_upper,
+        details.rhs_norm_lower,
+        details.relative_error_upper,
+        candidate_norm,
+        absolute_error_upper,
+        threshold,
+      ),
+    ),
+  )
+}
+
+///|
+pub fn KBoundEnclosureCertificate::claim(
+  self : KBoundEnclosureCertificate,
+) -> String {
+  let _ = self
+  kappa_bound_claim
 }
 
 ///|
@@ -185,6 +382,7 @@ pub fn AcceptanceCertificate::new(
   backend : CertificateBackend,
   summary : String,
   certified_box? : IntervalVector,
+  kappa_bound? : KBoundEnclosureCertificate,
 ) -> AcceptanceCertificate {
   let canonical_certified_box = match certified_box {
     Some(value) => value
@@ -201,6 +399,7 @@ pub fn AcceptanceCertificate::new(
     threshold,
     backend,
     summary,
+    kappa_bound,
   }
 }
 
@@ -214,6 +413,7 @@ pub fn AcceptanceCertificate::issue(
   threshold : Float,
   backend : CertificateBackend,
   certified_box? : IntervalVector,
+  kappa_bound? : KBoundEnclosureCertificate,
 ) -> AcceptanceCertificate {
   let canonical_certified_box = match certified_box {
     Some(value) => value
@@ -233,6 +433,7 @@ pub fn AcceptanceCertificate::issue(
       backend, threshold, endpoint, box, canonical_certified_box,
     ),
     certified_box=canonical_certified_box,
+    kappa_bound?,
   )
 }
 
@@ -455,6 +656,89 @@ fn certificate_matrix_shape_is_square(matrix : Array[Array[Float]]) -> Bool {
 }
 
 ///|
+fn verify_kappa_bound_certificate(
+  certificate : KBoundEnclosureCertificate,
+  acceptance : AcceptanceCertificate,
+  matrix : Array[Array[Float]],
+  rhs : Array[Float],
+  candidate : Array[Float],
+) -> Bool {
+  if !is_finite(certificate.threshold) ||
+    certificate.threshold < 0.0 ||
+    !certificate_float_bits_equal(certificate.threshold, acceptance.threshold) ||
+    !is_finite(certificate.kappa_upper) ||
+    certificate.kappa_upper < 1.0 ||
+    !is_finite(certificate.residual_upper) ||
+    certificate.residual_upper < 0.0 ||
+    !is_finite(certificate.rhs_norm_lower) ||
+    certificate.rhs_norm_lower <= 0.0 ||
+    !is_finite(certificate.relative_error_upper) ||
+    certificate.relative_error_upper < 0.0 ||
+    !is_finite(certificate.candidate_norm) ||
+    certificate.candidate_norm < 0.0 ||
+    !is_finite(certificate.absolute_error_upper) ||
+    certificate.absolute_error_upper < 0.0 ||
+    certificate.absolute_error_upper > certificate.threshold {
+    return false
+  }
+  let kappa_upper = match
+    compute_kappa_upper(matrix, acceptance.inverse_approx) {
+    Option::Some(value) => value
+    Option::None => return false
+  }
+  let details = match
+    strict_error_upper_bound_details(
+      matrix,
+      rhs,
+      candidate,
+      acceptance.inverse_approx,
+      kappa_upper,
+    ) {
+    Option::Some(value) => value
+    Option::None => return false
+  }
+  let candidate_norm = match kappa_candidate_norm(candidate) {
+    Option::Some(value) => value
+    Option::None => return false
+  }
+  let absolute_error_upper = kappa_absolute_error_upper(
+    details.relative_error_upper,
+    candidate_norm,
+  )
+  if !certificate_float_bits_equal(kappa_upper, certificate.kappa_upper) ||
+    !certificate_float_bits_equal(
+      details.residual_upper,
+      certificate.residual_upper,
+    ) ||
+    !certificate_float_bits_equal(
+      details.rhs_norm_lower,
+      certificate.rhs_norm_lower,
+    ) ||
+    !certificate_float_bits_equal(
+      details.relative_error_upper,
+      certificate.relative_error_upper,
+    ) ||
+    !certificate_float_bits_equal(candidate_norm, certificate.candidate_norm) ||
+    !certificate_float_bits_equal(
+      absolute_error_upper,
+      certificate.absolute_error_upper,
+    ) ||
+    absolute_error_upper > certificate.threshold {
+    return false
+  }
+  certificate.summary ==
+  kappa_bound_summary(
+    certificate.kappa_upper,
+    certificate.residual_upper,
+    certificate.rhs_norm_lower,
+    certificate.relative_error_upper,
+    certificate.candidate_norm,
+    certificate.absolute_error_upper,
+    certificate.threshold,
+  )
+}
+
+///|
 fn verify_acceptance_certificate(
   certificate : AcceptanceCertificate,
   matrix : Array[Array[Float]],
@@ -523,7 +807,14 @@ fn verify_acceptance_certificate(
     Ok(Option::None) => return false
     Err(_) => return false
   }
-  certificate_box_bits_equal(intersection, certificate.certified_box)
+  if !certificate_box_bits_equal(intersection, certificate.certified_box) {
+    return false
+  }
+  match certificate.kappa_bound {
+    Option::Some(value) =>
+      verify_kappa_bound_certificate(value, certificate, matrix, rhs, candidate)
+    Option::None => true
+  }
 }
 
 ///|

@@ -600,7 +600,7 @@ fn strict_kappa_report(
           ),
         )
       } else if upper <= threshold {
-        let message = "κ 严格相对误差上界 \{upper.to_string()} 不超过阈值 \{threshold.to_string()}（kappa_upper = \{kappa_upper.to_string()}）。κ 链证书尚未实现，该接受仅作附注，不构成终态判决。"
+        let message = "κ 严格相对误差上界 \{upper.to_string()} 不超过阈值 \{threshold.to_string()}（kappa_upper = \{kappa_upper.to_string()}）。κ-bound 证据可由 KBoundEnclosure 嵌入既有接受证书；本路径本身仍不直接签发终态。"
         CredibilityReport::new(
           NotVerifiableFromResidual,
           residual_norm,
@@ -909,6 +909,9 @@ fn issue_acceptance_certificate(
     Option::Some(value) => value
     Option::None => return Option::None
   }
+  let kappa_bound = KBoundEnclosureCertificate::issue(
+    matrix, b, x, inverse_approx, threshold,
+  )
   let certificate = AcceptanceCertificate::issue(
     matrix,
     b,
@@ -918,6 +921,7 @@ fn issue_acceptance_certificate(
     threshold,
     certificate_backend_of(backend),
     certified_box=certified,
+    kappa_bound?,
   )
   let wrapped = CredibilityCertificate::Acceptance(certificate)
   if verify_certificate(wrapped, matrix, b, x) {
@@ -1011,6 +1015,15 @@ fn attach_certificate(
   report : CredibilityReport,
   certificate : CredibilityCertificate?,
 ) -> CredibilityReport {
+  let reason = match certificate {
+    Option::Some(CredibilityCertificate::Acceptance(value)) =>
+      match value.kappa_bound {
+        Option::Some(kappa) =>
+          "\{report.reason} κ-bound 接受证书：kappa_upper = \{kappa.kappa_upper.to_string()}，residual_upper = \{kappa.residual_upper.to_string()}，rhs_norm_lower = \{kappa.rhs_norm_lower.to_string()}，relative_error_upper = \{kappa.relative_error_upper.to_string()}，candidate_norm = \{kappa.candidate_norm.to_string()}，absolute_error_upper = \{kappa.absolute_error_upper.to_string()}。"
+        Option::None => report.reason
+      }
+    _ => report.reason
+  }
   match certificate {
     Option::None => finalize_terminal_report(report)
     Option::Some(value) =>
@@ -1022,7 +1035,7 @@ fn attach_certificate(
             report.relative_residual,
             report.condition_estimate,
             report.error_upper_bound,
-            report.reason,
+            reason,
             report.used_method,
             report.kappa_upper,
             report.interval_radius,
@@ -1037,7 +1050,7 @@ fn attach_certificate(
             report.relative_residual,
             report.condition_estimate,
             report.error_upper_bound,
-            report.reason,
+            reason,
             report.used_method,
             report.kappa_upper,
             report.interval_radius,
@@ -1066,9 +1079,10 @@ fn attach_certificate(
 ///    never yields a candidate-level `Rejected` verdict.
 ///    Every other enclosure result proceeds to step 2.
 /// 2. With `R = inverse_approx` (or a diagonal Jacobi approximation when R is
-///    omitted), compute the strict Neumann bound `kappa_upper`. Until the κ
-///    chain is itself replayable, both its lower and upper conclusions are
-///    advice: the report remains `NotVerifiableFromResidual`.
+///    omitted), compute the strict Neumann bound `kappa_upper`. The κ lower
+///    conclusion is advice-only and cannot construct `Rejected`. The κ upper
+///    conclusion may be embedded as replayable `KBoundEnclosure` evidence in
+///    an already accepted enclosure, but it is not a third terminal channel.
 /// 3. When `initial_box` was omitted and the Neumann path above remains
 ///    `NotVerifiableFromResidual`, run self-inflation from `x_hat` alone:
 ///    start with `X0 = x_hat +/- delta0` and expand around `mid(X)` until

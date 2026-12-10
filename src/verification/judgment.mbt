@@ -72,6 +72,14 @@ pub fn EnclosureCertificate::verify(
 }
 
 ///|
+pub fn EnclosureCertificate::claim(self : EnclosureCertificate) -> String {
+  match self.acceptance.kappa_bound {
+    Option::Some(value) => value.claim()
+    Option::None => enclosure_claim
+  }
+}
+
+///|
 /// The only two terminal proof forms.
 pub(all) enum Proof {
   Refutation(RefutationCertificate)
@@ -82,7 +90,7 @@ pub(all) enum Proof {
 pub fn Proof::claim(self : Proof) -> String {
   match self {
     Refutation(_) => refutation_claim
-    Enclosure(_) => enclosure_claim
+    Enclosure(value) => value.claim()
   }
 }
 

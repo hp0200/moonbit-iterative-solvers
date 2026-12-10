@@ -958,9 +958,11 @@ fn neumann_vector_abs_sum_upper(values : Array[Float]) -> Float? {
 /// `||x - x_hat||_inf / ||x||_inf >= ||r||_inf / (kappa * ||b||_inf)`
 /// holds for a consistent system and an invertible `A`. Replacing `kappa` by
 /// `kappa_upper >= kappa` preserves the inequality. The returned value is
-/// therefore a conservative lower bound, not an error upper bound. A value
-/// above a tolerance safely supports `Rejected`; a value below it cannot
-/// support acceptance.
+/// therefore a conservative lower bound, not an error upper bound. In P5 the
+/// κ lower path is advisory-only: a value above a tolerance is recorded as
+/// advice and cannot construct `Rejected`; a value below it cannot support
+/// acceptance. Candidate rejection authority remains the interval residual
+/// `RefutationCertificate`.
 ///
 /// The residual is enclosed with interval arithmetic. The numerator uses a
 /// lower bound of `||r||_inf`, the denominator uses an upper bound of
@@ -1035,6 +1037,88 @@ pub fn strict_residual_bound(
 }
 
 ///|
+/// Components of the strict relative-error upper bound. Every numeric field is
+/// the exact value used by `strict_error_upper_bound`, so a certificate can
+/// replay the same arithmetic without introducing a second residual fold.
+pub struct StrictErrorUpperDetails {
+  residual_upper : Float
+  rhs_norm_lower : Float
+  relative_error_upper : Float
+}
+
+///|
+/// Recompute the strict relative-error upper-bound components.
+///
+/// The residual is enclosed with interval arithmetic and rounded upward; the
+/// right-hand-side infinity norm is a lower bound of `||b||_inf`, and the
+/// quotient plus the kappa product are rounded upward. `None` is returned for
+/// invalid shapes, non-finite inputs, a zero right-hand side, or a kappa value
+/// outside the strict Neumann contract.
+pub fn strict_error_upper_bound_details(
+  matrix : Array[Array[Float]],
+  b : Array[Float],
+  x_hat : Array[Float],
+  inverse_approx : Array[Array[Float]],
+  kappa_upper : Float,
+) -> StrictErrorUpperDetails? {
+  let n = matrix.length()
+  if !matrix_shape_is_valid(matrix) ||
+    !matrix_shape_is_valid(inverse_approx) ||
+    inverse_approx.length() != n ||
+    !matrix_is_finite(matrix) ||
+    !matrix_is_finite(inverse_approx) ||
+    b.length() != n ||
+    x_hat.length() != n ||
+    !all_finite(b) ||
+    !all_finite(x_hat) ||
+    !is_finite(kappa_upper) ||
+    kappa_upper < 1.0 {
+    return None
+  }
+  let a_intervals = neumann_point_matrix(matrix)
+  let ax = match interval_matvec(a_intervals, neumann_point_vector(x_hat)) {
+    Ok(value) => value
+    Err(_) => return None
+  }
+  let mut residual_upper : Float = 0.0
+  for i = 0; i < n; i = i + 1 {
+    let residual = match Interval::new(b[i], b[i]).sub(ax.values[i]) {
+      Ok(value) => value
+      Err(_) => return None
+    }
+    if !residual.is_valid() {
+      return None
+    }
+    let upper_abs = neumann_abs_upper(residual)
+    if !is_finite(upper_abs) {
+      return None
+    }
+    if upper_abs > residual_upper {
+      residual_upper = upper_abs
+    }
+  }
+  let mut rhs_norm_lower : Float = 0.0
+  for value in b {
+    let magnitude = Float::abs(value)
+    if magnitude > rhs_norm_lower {
+      rhs_norm_lower = magnitude
+    }
+  }
+  if rhs_norm_lower <= 0.0 {
+    return None
+  }
+  let quotient = next_up(residual_upper / rhs_norm_lower)
+  if !is_finite(quotient) {
+    return None
+  }
+  let relative_error_upper = next_up(kappa_upper * quotient)
+  if !is_finite(relative_error_upper) {
+    return None
+  }
+  Some({ residual_upper, rhs_norm_lower, relative_error_upper, })
+}
+
+///|
 /// Strict upper bound on the relative solution error.
 ///
 /// For a consistent system and an invertible `A`,
@@ -1053,60 +1137,11 @@ pub fn strict_error_upper_bound(
   inverse_approx : Array[Array[Float]],
   kappa_upper : Float,
 ) -> Float {
-  let n = matrix.length()
-  if !matrix_shape_is_valid(matrix) ||
-    !matrix_shape_is_valid(inverse_approx) ||
-    inverse_approx.length() != n ||
-    !matrix_is_finite(matrix) ||
-    !matrix_is_finite(inverse_approx) ||
-    b.length() != n ||
-    x_hat.length() != n ||
-    !all_finite(b) ||
-    !all_finite(x_hat) ||
-    !is_finite(kappa_upper) ||
-    kappa_upper < 1.0 {
-    return positive_infinity()
-  }
-  let a_intervals = neumann_point_matrix(matrix)
-  let ax = match interval_matvec(a_intervals, neumann_point_vector(x_hat)) {
-    Ok(value) => value
-    Err(_) => return positive_infinity()
-  }
-  let mut residual_upper : Float = 0.0
-  for i = 0; i < n; i = i + 1 {
-    let residual = match Interval::new(b[i], b[i]).sub(ax.values[i]) {
-      Ok(value) => value
-      Err(_) => return positive_infinity()
-    }
-    if !residual.is_valid() {
-      return positive_infinity()
-    }
-    let upper_abs = neumann_abs_upper(residual)
-    if !is_finite(upper_abs) {
-      return positive_infinity()
-    }
-    if upper_abs > residual_upper {
-      residual_upper = upper_abs
-    }
-  }
-  let mut b_lower : Float = 0.0
-  for value in b {
-    let magnitude = Float::abs(value)
-    if magnitude > b_lower {
-      b_lower = magnitude
-    }
-  }
-  if b_lower <= 0.0 {
-    return positive_infinity()
-  }
-  let quotient = next_up(residual_upper / b_lower)
-  if !is_finite(quotient) {
-    return positive_infinity()
-  }
-  let result = next_up(kappa_upper * quotient)
-  if is_finite(result) {
-    result
-  } else {
-    positive_infinity()
+  match
+    strict_error_upper_bound_details(
+      matrix, b, x_hat, inverse_approx, kappa_upper,
+    ) {
+    Some(value) => value.relative_error_upper
+    None => positive_infinity()
   }
 }
