@@ -56,12 +56,13 @@ pub struct RefutationCertificate {
 }
 
 ///|
-/// Self-contained contradiction refutation certificate.
+/// Replayable box-exclusion witness.
 ///
-/// `box` is the Krawczyk pre-image `X` for which the fixed naive image satisfies
+/// `box` is a Krawczyk pre-image `X` for which the fixed naive image satisfies
 /// `X_j intersect K_j(X) = empty` in at least one component. `image` stores the
-/// canonical naive `K(X)` endpoints. The proof refutes every solution inside
-/// `box`; it is independent of the candidate that triggered the run.
+/// canonical naive `K(X)` endpoints. This proves only that the caller-supplied
+/// box has no solution. It does not bound the candidate error and cannot justify
+/// rejecting the candidate; `Judgment` exposes it only through `JudgmentAdvice`.
 pub struct ContradictionCertificate {
   matrix : Array[Array[Float]]
   rhs : Array[Float]
@@ -72,7 +73,9 @@ pub struct ContradictionCertificate {
 }
 
 ///|
-/// A terminal verification result compiled into a checkable certificate.
+/// Replayable verification evidence. Acceptance and Refutation are the only
+/// candidate-bound proof forms. Contradiction is a box-exclusion witness and is
+/// never admissible as a terminal judgment.
 pub(all) enum CredibilityCertificate {
   Acceptance(AcceptanceCertificate)
   Refutation(RefutationCertificate)
@@ -634,7 +637,8 @@ fn verify_contradiction_certificate(
 /// For acceptance it recomputes the candidate endpoint bound and replays one
 /// fixed naive Krawczyk inclusion on the certificate's proof box. For
 /// refutation it recomputes the interval residual lower bound and requires
-/// `d_lower > threshold`.
+/// `d_lower > threshold`. The legacy contradiction form is replayed only as a
+/// box-exclusion witness; it is not a candidate judgment.
 ///
 /// Honest trust boundary: this verifier is only as sound as the interval
 /// arithmetic and the fixed Krawczyk formula it invokes. It minimizes the TCB
