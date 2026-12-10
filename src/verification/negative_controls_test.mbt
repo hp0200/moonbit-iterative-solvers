@@ -326,3 +326,124 @@ test "NC[r3] four negative controls emit replayable counterassignments" {
   )
   assert_eq(replayable, controls.length())
 }
+
+///|
+fn nc_proof_controls() -> Array[NcControl] {
+  let radius_c0 = 1
+  let radius_c1 = 2
+  let radius_c2 = 3
+  let radius_sum = nc_abs_i32(radius_c0) +
+    nc_abs_i32(radius_c1) +
+    nc_abs_i32(radius_c2)
+  let add_a1 = 1
+  let add_a2 = 1
+  let add_b1 = -1
+  let add_b2 = -1
+  let add_left = nc_abs_i32(add_a1) +
+    nc_abs_i32(add_a2) +
+    nc_abs_i32(add_b1) +
+    nc_abs_i32(add_b2)
+  let add_right = nc_abs_i32(add_a1 + add_b1) + nc_abs_i32(add_a2 + add_b2)
+  let box_ca = 0
+  let box_ra = 1
+  let box_cb = 0
+  let box_rb = 1
+  let box_x = 0
+  let box_y = 0
+  let mul_ca = 0
+  let mul_ra = 0
+  let mul_cb = 0
+  let mul_rb = 0
+  let mul_ha = 0
+  let mul_hb = 0
+  let mul_r = 0
+  let mul_x = 0
+  let mul_y = 0
+  let hull_lower = 0
+  let hull_upper = 3
+  let hull_center = 1
+  let hull_radius = 1
+  let residual_exact = 1
+  let clip_lower = 0
+  let clip_upper = 2
+  let clip_x = 2
+  [
+    {
+      name: "proof-bad-radius",
+      assignment: "c0=\{radius_c0} c1=\{radius_c1} c2=\{radius_c2} attacked_sum=\{radius_sum}<0 fixed_sum=\{radius_sum}>=0",
+      attacked_invariant_breaks: !(radius_sum < 0),
+      corrected_path_sound: radius_sum >= 0,
+    },
+    {
+      name: "proof-bad-add-radius",
+      assignment: "a=[\{add_a1},\{add_a2}] b=[\{add_b1},\{add_b2}] attacked=lhs\{add_left}<rhs\{add_right} fixed=lhs\{add_left}>=rhs\{add_right}",
+      attacked_invariant_breaks: !(add_left < add_right),
+      corrected_path_sound: add_left >= add_right,
+    },
+    {
+      name: "proof-bad-add-box",
+      assignment: "ca=\{box_ca} ra=\{box_ra} cb=\{box_cb} rb=\{box_rb} x=\{box_x} y=\{box_y} attacked=2<=0 fixed=-2<=0<=2",
+      attacked_invariant_breaks: !(box_ca + box_cb + (box_ra + box_rb) <=
+      box_x + box_y),
+      corrected_path_sound: box_ca + box_cb - (box_ra + box_rb) <= box_x + box_y &&
+      box_x + box_y <= box_ca + box_cb + (box_ra + box_rb),
+    },
+    {
+      name: "proof-bad-mul-box",
+      assignment: "ca=\{mul_ca} ra=\{mul_ra} cb=\{mul_cb} rb=\{mul_rb} ha=\{mul_ha} hb=\{mul_hb} r=\{mul_r} x=\{mul_x} y=\{mul_y} attacked=0<=-1 fixed=0 in [0,0]",
+      attacked_invariant_breaks: !(mul_x * mul_y <= mul_ca * mul_cb + mul_r - 1),
+      corrected_path_sound: mul_x * mul_y >=
+      (mul_ca - mul_ra) * (mul_cb - mul_rb) &&
+      mul_x * mul_y <= (mul_ca + mul_ra) * (mul_cb + mul_rb),
+    },
+    {
+      name: "proof-bad-hull-radius",
+      assignment: "lower=\{hull_lower} upper=\{hull_upper} center=\{hull_center} radius=\{hull_radius} attacked=upper<=center+radius fixed=upper<=center+(upper-center)",
+      attacked_invariant_breaks: !(hull_upper <= hull_center + hull_radius),
+      corrected_path_sound: hull_upper <=
+      hull_center + (hull_upper - hull_center),
+    },
+    {
+      name: "proof-bad-residual-margin",
+      assignment: "exact=\{residual_exact} attacked=exact*2<=exact fixed=exact<=exact*1",
+      attacked_invariant_breaks: !(residual_exact * 2 <= residual_exact),
+      corrected_path_sound: residual_exact <= residual_exact * 1,
+    },
+    {
+      name: "proof-bad-clip-shrink",
+      assignment: "lower=\{clip_lower} upper=\{clip_upper} x=\{clip_x} attacked=x<=upper-1 fixed=lower<=x<=upper",
+      attacked_invariant_breaks: !(clip_x <= clip_upper - 1),
+      corrected_path_sound: clip_lower <= clip_x && clip_x <= clip_upper,
+    },
+  ]
+}
+
+///|
+fn nc_abs_i32(value : Int32) -> Int32 {
+  if value < 0 {
+    -value
+  } else {
+    value
+  }
+}
+
+///|
+test "NC proof negative controls are assignment-level" {
+  let controls = nc_proof_controls()
+  let mut replayable : Int32 = 0
+  for control in controls {
+    println(
+      "NC-PROOF name=\{control.name} attacked_invariant_breaks=\{control.attacked_invariant_breaks} corrected_path_sound=\{control.corrected_path_sound} assignment=\{control.assignment}",
+    )
+    if control.assignment != "" &&
+      control.attacked_invariant_breaks &&
+      control.corrected_path_sound {
+      replayable = replayable + 1
+    }
+  }
+  println(
+    "NC-PROOF counterexample-level replayable=\{replayable.to_string()}/\{controls.length().to_string()}",
+  )
+  assert_eq(controls.length(), 7)
+  assert_eq(replayable, controls.length())
+}

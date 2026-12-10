@@ -18,6 +18,8 @@ priv struct CorpusCallerSummary {
 priv struct CorpusRelatedSummary {
   product_seed : Int32
   power_seed : Int32
+  product : AaSearchSummary
+  power : AaSearchSummary
   product_samples : Int32
   product_hits : Int32
   power_samples : Int32
@@ -156,6 +158,8 @@ fn corpus_related_symbols(
   {
     product_seed,
     power_seed,
+    product,
+    power,
     product_samples: product.samples,
     product_hits: product.hits,
     power_samples: power.samples,

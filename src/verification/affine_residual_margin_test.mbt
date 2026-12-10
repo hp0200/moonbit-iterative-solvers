@@ -1,4 +1,11 @@
 ///|
+priv struct ArmResidualSummary {
+  checked : Int32
+  unrounded_undercounts : Int32
+  margin_violations : Int32
+}
+
+///|
 // WP-3: explicit (1+epsilon) residual margin.
 //
 // The exact residual is evaluated in Double. For Float32 operands every product
@@ -29,24 +36,11 @@ fn arm_exact_residual(
 }
 
 ///|
-test "affine residual safety factor is an explicit IEEE gamma bound" {
-  let one = @verification.affine_residual_safety_factor(1)
-  let ten = @verification.affine_residual_safety_factor(10)
-  let thousand = @verification.affine_residual_safety_factor(1000)
-  println("ARM factors 1=\{one} 10=\{ten} 1000=\{thousand}")
-  assert_true(one > 1.0)
-  assert_true(ten > one)
-  assert_true(thousand > ten)
-  assert_true(@verification.affine_residual_safety_factor(0) >= 1.0)
-}
-
-///|
-test "affine residual absorption dominates the exact residual with margin" {
-  let seed : Int32 = 2026121101
+fn arm_run_residual_corpus(seed : Int32, cases : Int32) -> ArmResidualSummary {
   let mut checked : Int32 = 0
   let mut unrounded_undercounts : Int32 = 0
   let mut margin_violations : Int32 = 0
-  for index = 0; index < 1000; index = index + 1 {
+  for index = 0; index < cases; index = index + 1 {
     let pair = match rr_make_pair(4, seed, index) {
       Some(value) => value
       None => continue
@@ -76,10 +70,29 @@ test "affine residual absorption dominates the exact residual with margin" {
     }
     checked = checked + 1
   }
+  { checked, unrounded_undercounts, margin_violations, }
+}
+
+///|
+test "affine residual safety factor is an explicit IEEE gamma bound" {
+  let one = @verification.affine_residual_safety_factor(1)
+  let ten = @verification.affine_residual_safety_factor(10)
+  let thousand = @verification.affine_residual_safety_factor(1000)
+  println("ARM factors 1=\{one} 10=\{ten} 1000=\{thousand}")
+  assert_true(one > 1.0)
+  assert_true(ten > one)
+  assert_true(thousand > ten)
+  assert_true(@verification.affine_residual_safety_factor(0) >= 1.0)
+}
+
+///|
+test "affine residual absorption dominates the exact residual with margin" {
+  let seed : Int32 = 2026121101
+  let summary = arm_run_residual_corpus(seed, 1000)
   println(
-    "ARM corpus checked=\{checked} unrounded_undercounts=\{unrounded_undercounts} margin_violations=\{margin_violations}",
+    "ARM corpus checked=\{summary.checked} unrounded_undercounts=\{summary.unrounded_undercounts} margin_violations=\{summary.margin_violations}",
   )
-  assert_true(checked >= 1000)
-  assert_true(unrounded_undercounts > 0)
-  assert_eq(margin_violations, 0)
+  assert_true(summary.checked >= 1000)
+  assert_true(summary.unrounded_undercounts > 0)
+  assert_eq(summary.margin_violations, 0)
 }

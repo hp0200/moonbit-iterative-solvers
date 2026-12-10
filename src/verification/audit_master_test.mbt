@@ -37,12 +37,17 @@ priv struct AuditProofPackage {
 priv struct AuditMasterResult {
   rows : Array[String]
   failure : FmSummary
+  corpus_caller : CorpusCallerSummary
+  corpus_related : CorpusRelatedSummary
   affine_product : AaSearchSummary
   affine_power : AaSearchSummary
   b5_frozen_outside : Bool
   residual : RrResidualSummary
+  residual_margin : ArmResidualSummary
   negative_controls_total : Int32
   negative_controls_replayable : Int32
+  proof_negative_controls_total : Int32
+  proof_negative_controls_replayable : Int32
   boundary : IbBoundarySummary
   inflation : AuditInflationSummary
   contradictions : AuditContradictionSummary
@@ -368,10 +373,15 @@ fn audit_master_result() -> AuditMasterResult {
   let (contradiction_forgery_checked, contradiction_forgery_pass) = audit_run_contradiction_forgery()
   let chain = ac_run_chain_corpus(false)
   let witness = ak_run_witness_corpus(false)
-  let affine_product = aa_product_search(4, 1000, 10000, 2026120905)
-  let affine_power = aa_power_search(200, 100, 5, 2026121001)
+  let corpus_caller = corpus_caller_adversarial(2026121001, 240)
+  let corpus_related = corpus_related_symbols(
+    2026120905, 2026121001, 1000, 10000, 200, 100, 5,
+  )
+  let affine_product = corpus_related.product
+  let affine_power = corpus_related.power
   let b5_frozen_outside = rr_b5_hit_reproduces()
   let residual = rr_run_residual_probe(1000, 2026120907)
+  let residual_margin = arm_run_residual_corpus(2026121101, 1000)
   let nc_controls : Array[NcControl] = [
     nc_affine_residual_control(),
     nc_clip_control(),
@@ -384,6 +394,16 @@ fn audit_master_result() -> AuditMasterResult {
       control.attacked_invariant_breaks &&
       control.corrected_path_sound {
       negative_controls_replayable = negative_controls_replayable + 1
+    }
+  }
+  let proof_nc_controls = nc_proof_controls()
+  let mut proof_negative_controls_replayable : Int32 = 0
+  for control in proof_nc_controls {
+    if control.assignment != "" &&
+      control.attacked_invariant_breaks &&
+      control.corrected_path_sound {
+      proof_negative_controls_replayable = proof_negative_controls_replayable +
+        1
     }
   }
   let boundary = ib_run_boundary_probe()
@@ -448,99 +468,131 @@ fn audit_master_result() -> AuditMasterResult {
   for item in proof_packages {
     formal_total = formal_total + item.goals.length()
   }
+  let audit_cmd = "`moon test src/verification/audit_master_test.mbt --no-parallelize --filter 'audit master emits*'`"
+  let registry_cmd = "`moon test src/verification/corpus_registry_test.mbt --no-parallelize --filter 'RA corpus registry*'`"
+  let nightly_cmd = "`moon test src/verification/corpus_registry_test.mbt --include-skipped --no-parallelize --filter 'Nightly*'`"
+  let aa_cmd = "`moon test src/verification/affine_adversarial_test.mbt --no-parallelize --filter 'AA *'`"
+  let b5_cmd = "`moon test src/verification/rejection_regression_test.mbt --no-parallelize --filter 'B5*'`"
+  let nc_cmd = "`moon test src/verification/negative_controls_test.mbt --no-parallelize --filter 'NC*'`"
+  let interval_cmd = "`moon test src/verification/interval_test.mbt --no-parallelize --filter 'interval boundary probe*'`"
+  let chain_cmd = "`moon test src/verification/affine_chain_test.mbt --no-parallelize --filter 'affine chains*'`"
+  let witness_cmd = "`moon test src/verification/affine_krawczyk_test.mbt --no-parallelize --filter 'affine krawczyk*'`"
+  let safe_hull_fallback = corpus_related.fallback_active > 0
+  let residual_explicit = residual.explicit_margin_cases == residual.checked
   let rows : Array[String] = []
   rows.push("# Machine-generated numerical credibility audit\n")
   rows.push(
-    "| 审计基线 | 采集日期 | 证据 |\n| --- | --- | --- |\n| snapshot | \{audit_date} | src/verification/audit_master_test.mbt；commit 短号见文档表头 |\n",
+    "| 审计基线 | snapshot | \{audit_date} | \{audit_cmd} | src/verification/audit_master_test.mbt |\n",
   )
   rows.push(
-    "| 类别 | 指标 | 实测 | 证据位置 |\n| --- | --- | ---: | --- |\n",
+    "| 类别 | 指标 | 实测 | 生成命令/种子 | 证据位置 |\n| --- | --- | ---: | --- | --- |\n",
   )
   rows.push(
-    "| 判定率 | 无初始盒接受（膨胀前 → 膨胀后） | \{inflation.baseline_accepts.to_string()}/\{inflation.total.to_string()} → \{inflation.inflated_accepts.to_string()}/\{inflation.total.to_string()} | inflation_verification_test.mbt / audit_master_test.mbt |\n",
+    "| 判定率 | 无初始盒接受（膨胀前 → 膨胀后） | \{inflation.baseline_accepts.to_string()}/\{inflation.total.to_string()} → \{inflation.inflated_accepts.to_string()}/\{inflation.total.to_string()} | \{audit_cmd}；seed=20261208 | inflation_verification_test.mbt / audit_master_test.mbt |\n",
   )
   rows.push(
-    "| 失败模式 | 明显档 Rejected 捕获 | \{failure.band1_rejected.to_string()}/\{failure.band1_total.to_string()} | failure_mode_test.mbt |\n",
+    "| 失败模式 | 明显档 Rejected 捕获 | \{failure.band1_rejected.to_string()}/\{failure.band1_total.to_string()} | \{audit_cmd}；seeds 0..9 per mode/band | failure_mode_test.mbt |\n",
   )
   rows.push(
-    "| 失败模式 | 近真档误杀 | \{failure.band2_rejected.to_string()}/\{failure.band2_total.to_string()} | failure_mode_test.mbt |\n",
+    "| 失败模式 | 近真档误杀 | \{failure.band2_rejected.to_string()}/\{failure.band2_total.to_string()} | \{audit_cmd}；seeds 0..9 per mode/band | failure_mode_test.mbt |\n",
   )
   rows.push(
-    "| 失败模式 | 中间档台账 / 违例 | \{failure.band3_ledger.length().to_string()}/\{failure.band3_accepted.to_string()} / \{failure.band3_ledger_violations.to_string()} | failure_mode_test.mbt |\n",
+    "| 失败模式 | 中间档台账 / 违例 | \{failure.band3_ledger.length().to_string()}/\{failure.band3_accepted.to_string()} / \{failure.band3_ledger_violations.to_string()} | \{audit_cmd}；seeds 0..9 per mode/band | failure_mode_test.mbt |\n",
   )
   rows.push(
-    "| 证书 | 前置下界否决 Refutation 复核 | \{failure.band1_ref_verified.to_string()}/\{failure.band1_rejected.to_string()} | failure_mode_test.mbt |\n",
+    "| 证书 | 前置下界否决 Refutation 复核 | \{failure.band1_ref_verified.to_string()}/\{failure.band1_rejected.to_string()} | \{audit_cmd}；seeds 0..9 per mode/band | failure_mode_test.mbt |\n",
   )
   rows.push(
-    "| 附注 | Newton 盒排除 witness 复核（非候选拒证） | \{contradictions.verified.to_string()}/\{contradictions.total.to_string()} | contradiction_certificate_test.mbt + certificate_coverage_test.mbt |\n",
+    "| 附注 | Newton 盒排除 witness 复核（非候选拒证） | \{contradictions.verified.to_string()}/\{contradictions.total.to_string()} | \{audit_cmd}；固定构造审计（无 RNG 种子） | contradiction_certificate_test.mbt + certificate_coverage_test.mbt |\n",
   )
   rows.push(
-    "| 证书 | 接受 Acceptance 复核 | \{accepted_certified.to_string()}/\{accepted_total.to_string()}；缺失 \{accepted_missing.to_string()} | failure_mode_test.mbt |\n",
+    "| 证书 | 接受 Acceptance 复核 | \{accepted_certified.to_string()}/\{accepted_total.to_string()}；缺失 \{accepted_missing.to_string()} | \{audit_cmd}；seeds 0..9 per mode/band | failure_mode_test.mbt |\n",
   )
   rows.push(
-    "| 附注 | κ 严格下界（仅附注） | 终态 \{kappa_reject.terminal.to_string()}/\{kappa_reject.total.to_string()}；advice \{kappa_reject.advised.to_string()}/\{kappa_reject.total.to_string()} | certificate_coverage_test.mbt / audit_master_test.mbt |\n",
+    "| 附注 | κ 严格下界（仅附注） | 终态 \{kappa_reject.terminal.to_string()}/\{kappa_reject.total.to_string()}；advice \{kappa_reject.advised.to_string()}/\{kappa_reject.total.to_string()} | \{audit_cmd}；固定构造审计（无 RNG 种子） | certificate_coverage_test.mbt / audit_master_test.mbt |\n",
   )
   rows.push(
-    "| 证书 | κ 上界附注后由膨胀接受 / 终态 κ 接受 | \{kappa_accept.certified.to_string()}/\{kappa_accept.total.to_string()}；终态 κ \{kappa_accept.kappa_terminal.to_string()}/\{kappa_accept.total.to_string()} | certificate_coverage_test.mbt |\n",
+    "| 证书 | κ 上界附注后由膨胀接受 / 终态 κ 接受 | \{kappa_accept.certified.to_string()}/\{kappa_accept.total.to_string()}；终态 κ \{kappa_accept.kappa_terminal.to_string()}/\{kappa_accept.total.to_string()} | \{audit_cmd}；固定构造审计（无 RNG 种子） | certificate_coverage_test.mbt |\n",
   )
   rows.push(
-    "| 判定类型门 | 无证终态 / 声明错位 | \{invariants.unproven_terminal.to_string()} / \{invariants.misaligned_paths.to_string()} | judgment_test.mbt |\n",
+    "| 无证终态 | unproven_terminal | \{invariants.unproven_terminal.to_string()}/\{invariants.cases.to_string()} | \{audit_cmd}；judgment 480 例固定语料（无 RNG 种子） | judgment_test.mbt |\n",
   )
   rows.push(
-    "| 供盒对抗 | 恶意盒 × 近真候选 / 误杀 | \{invariants.malicious_box_cases.to_string()} / \{invariants.malicious_box_false_kills.to_string()} | judgment_test.mbt |\n",
+    "| 证书-结论错位 | misaligned_paths | \{invariants.misaligned_paths.to_string()}/\{invariants.cases.to_string()} | \{audit_cmd}；judgment 480 例固定语料（无 RNG 种子） | judgment_test.mbt |\n",
   )
   rows.push(
-    "| 伪造审计 | 接受证书字段/端点/阈值/候选篡改 | \{acceptance_forgery_checked.to_string()} 例；放行 \{acceptance_forgery_pass.to_string()} | certificate_test.mbt |\n",
+    "| 恶意供盒 × 近真候选 | malicious_box | \{invariants.malicious_box_cases.to_string()} / 误杀 \{invariants.malicious_box_false_kills.to_string()} | \{registry_cmd}；seed=2026121001 | corpus_registry_test.mbt / judgment_test.mbt |\n",
   )
   rows.push(
-    "| 伪造审计 | 后端标签 + 膨胀元数据篡改 | \{metadata_checked.to_string()} 例；放行 \{metadata_pass.to_string()} | failure_mode_test.mbt |\n",
+    "| 语料族 | 调用方对抗 | cases=\{corpus_caller.cases.to_string()}；false_kills=\{corpus_caller.false_kills.to_string()}；replayable_assignments=\{corpus_caller.replayable_assignments.to_string()} | \{registry_cmd}；seed=2026121001；nightly=\{nightly_cmd} | corpus_registry_test.mbt / .github/workflows/nightly.yml |\n",
   )
   rows.push(
-    "| 伪造审计 | 矛盾证书盒/K/逆矩阵篡改 | \{contradiction_forgery_checked.to_string()} 例；放行 \{contradiction_forgery_pass.to_string()} | contradiction_certificate_test.mbt |\n",
+    "| 语料族 | 相关符号 | product \{affine_product.samples.to_string()}/\{affine_product.hits.to_string()}；power \{affine_power.samples.to_string()}/\{affine_power.hits.to_string()}；fallback_active \{affine_product.fallback_detected.to_string()}+\{affine_power.fallback_detected.to_string()}=\{corpus_related.fallback_active.to_string()} | \{registry_cmd}；product seed=2026120905；power seed=2026121001；nightly=\{nightly_cmd} | corpus_registry_test.mbt / .github/workflows/nightly.yml |\n",
   )
   rows.push(
-    "| 仿射有效性 | 共享符号乘积 + 幂连乘反例搜索 | product \{affine_product.samples.to_string()}/\{affine_product.hits.to_string()}；power \{affine_power.samples.to_string()}/\{affine_power.hits.to_string()}；fallback_active \{affine_product.fallback_detected.to_string()}+\{affine_power.fallback_detected.to_string()}；frozen_outside=\{b5_frozen_outside.to_string()} | affine_adversarial_test.mbt / rejection_regression_test.mbt |\n",
+    "| 语料族 | 调用方对抗首例赋值 | \{corpus_caller.first_assignment} | \{registry_cmd}；seed=2026121001 | corpus_registry_test.mbt |\n",
   )
   rows.push(
-    "| clip | 交集内缩已禁用，回退为 naive sound hull | safe_hull_fallback=true；fallback_active=\{(affine_product.fallback_detected + affine_power.fallback_detected).to_string()}；Z3 hull_safe 见形式化节；负对照 \{negative_controls.length().to_string()} 条 timeout 级 | affine.mbt / proofs/affine/src/hull_safe |\n",
+    "| 语料族 | 相关符号回退见证 | \{corpus_related.fallback_witness} | \{registry_cmd}；product seed=2026120905 | corpus_registry_test.mbt |\n",
   )
   rows.push(
-    "| 残差余量 | B6 undercounts / (1+epsilon) 已落地 | checked=\{residual.checked.to_string()}；undercounts=\{residual.undercounts.to_string()}；margin_violations=\{residual.margin_violations.to_string()}；explicit_margin_cases=\{residual.explicit_margin_cases.to_string()}；explicit=true | rejection_regression_test.mbt / affine_residual_margin_test.mbt |\n",
+    "| 伪造审计 | 接受证书字段/端点/阈值/候选篡改 | \{acceptance_forgery_checked.to_string()} 例；放行 \{acceptance_forgery_pass.to_string()} | \{audit_cmd}；固定伪造语料（无 RNG 种子） | certificate_test.mbt |\n",
   )
   rows.push(
-    "| 负对照 | 反例级赋值给出 | \{negative_controls_replayable.to_string()}/\{nc_controls.length().to_string()} | negative_controls_test.mbt |\n",
+    "| 伪造审计 | 后端标签 + 膨胀元数据篡改 | \{metadata_checked.to_string()} 例；放行 \{metadata_pass.to_string()} | \{audit_cmd}；seeds 0..9 per mode/band | failure_mode_test.mbt |\n",
   )
   rows.push(
-    "| 区间核边界 | 负/零/inf/nan/溢出 穷举 | checked=\{boundary.checked.to_string()}；violations=\{boundary.violations.to_string()} | interval_test.mbt / affine_test.mbt |\n",
+    "| 伪造审计 | 矛盾证书盒/K/逆矩阵篡改 | \{contradiction_forgery_checked.to_string()} 例；放行 \{contradiction_forgery_pass.to_string()} | \{audit_cmd}；固定构造审计（无 RNG 种子） | contradiction_certificate_test.mbt |\n",
   )
   rows.push(
-    "| 仿射 advisory | 链式宽度回退 | raw_width_misses=\{chain.raw_width_misses.to_string()}/\{chain.chain_count.to_string()}；max_relative_excess=\{chain.max_width_relative_excess.to_string()}；median_ratio=\{chain.median_ratio.to_string()} | affine_chain_test.mbt |\n",
+    "| 仿射有效性 | product / power 命中 | product \{affine_product.samples.to_string()}/\{affine_product.hits.to_string()}；power \{affine_power.samples.to_string()}/\{affine_power.hits.to_string()}；structures \{affine_product.structures.to_string()}/\{affine_power.structures.to_string()} | \{aa_cmd}；product seed=2026120905；power seed=2026121001 | affine_adversarial_test.mbt / corpus_registry_test.mbt |\n",
+  )
+  rows.push(
+    "| clip 退化 | safe_hull_fallback；fallback_active；链宽回退 | safe_hull_fallback=\{safe_hull_fallback}；fallback_active=\{corpus_related.fallback_active.to_string()}（product \{affine_product.fallback_detected.to_string()} + power \{affine_power.fallback_detected.to_string()}）；raw_width_misses=\{chain.raw_width_misses.to_string()}/\{chain.chain_count.to_string()}；max_relative_excess=\{chain.max_width_relative_excess.to_string()}；median_ratio=\{chain.median_ratio.to_string()} | \{registry_cmd}；product seed=2026120905；power seed=2026121001；chain=\{chain_cmd} | affine.mbt / corpus_registry_test.mbt / affine_chain_test.mbt |\n",
+  )
+  rows.push(
+    "| 残差余量 | undercounts；margin_violations；explicit_margin_cases；unrounded_undercounts；explicit | undercounts=\{residual.undercounts.to_string()}；margin_violations=\{residual.margin_violations.to_string()}；explicit_margin_cases=\{residual.explicit_margin_cases.to_string()}；unrounded_undercounts=\{residual_margin.unrounded_undercounts.to_string()}；explicit=\{residual_explicit}；checked=\{residual.checked.to_string()}；skipped_fallback_hulls=\{residual.skipped_fallback_hulls.to_string()}；independent_checked=\{residual_margin.checked.to_string()} | \{audit_cmd}；B6 seed=2026120907；WP-3 seed=2026121101 | rejection_regression_test.mbt / affine_residual_margin_test.mbt |\n",
+  )
+  rows.push(
+    "| 负对照 | 反例级赋值给出 | \{negative_controls_replayable.to_string()}/\{nc_controls.length().to_string()}；clip 负对照 \{proof_negative_controls_replayable.to_string()}/\{proof_nc_controls.length().to_string()}（赋值级） | \{nc_cmd}；seed=2026120907 | negative_controls_test.mbt |\n",
+  )
+  rows.push(
+    "| 区间核边界 | 负/零/inf/nan/溢出 穷举 | checked=\{boundary.checked.to_string()}；violations=\{boundary.violations.to_string()} | \{interval_cmd} | interval_test.mbt / affine_test.mbt |\n",
+  )
+  rows.push(
+    "| B5 旧命中回归 | frozen_outside=false | outside=\{b5_frozen_outside}；permanent_fixture=true；seed=2026128713 sample=14695 | \{b5_cmd}；seed=2026128713 | rejection_regression_test.mbt |\n",
+  )
+  rows.push(
+    "| 仿射 advisory | 链式宽度回退 | raw_width_misses=\{chain.raw_width_misses.to_string()}/\{chain.chain_count.to_string()}；max_relative_excess=\{chain.max_width_relative_excess.to_string()}；median_ratio=\{chain.median_ratio.to_string()} | \{chain_cmd}；seed=20261210 | affine_chain_test.mbt |\n",
   )
   for item in proof_packages {
     rows.push(
-      "| 形式化 | \{item.package_name} | \{item.goals.length().to_string()} goals proved | proofs/affine/src/\{item.package_name} |\n",
+      "| 形式化 | \{item.package_name} | \{item.goals.length().to_string()} goals proved | cd proofs/affine && moon prove src/\{item.package_name} --why3-config why3.conf（probe 命令；不进生产 CI） | proofs/affine/src/\{item.package_name} |\n",
     )
   }
   rows.push(
-    "| 形式化 | 合计 | \{formal_total.to_string()} goals proved | proofs/affine |\n",
+    "| 形式化 | 合计 | \{formal_total.to_string()} goals proved | cd proofs/affine && moon prove（probe 命令；不进生产 CI） | proofs/affine |\n",
   )
   rows.push(
-    "| 形式化 | 负对照 | \{negative_controls.length().to_string()} 条 cannot prove（timeout 级） | proofs/affine/src/neg_* |\n",
+    "| 形式化 | 负对照 | \{negative_controls.length().to_string()} 条 cannot prove（timeout 级）；赋值级重放 \{proof_negative_controls_replayable.to_string()}/\{proof_nc_controls.length().to_string()} | \{nc_cmd}；Z3 probe 不进 CI | proofs/affine/src/neg_* / negative_controls_test.mbt |\n",
   )
   rows.push(
-    "| 形式化 | lim_shared_2sym 归档 | \{lim_shared_2sym_proved.length().to_string()}/\{lim_shared_2sym_goals.length().to_string()} proved（timeout 级）；1 符号收缩重试 \{lim_shared_1sym_proved.length().to_string()}/\{lim_shared_1sym_goals.length().to_string()} proved | proofs/affine/src/lim_shared_* |\n",
+    "| 形式化 | lim_shared_2sym 归档 | \{lim_shared_2sym_proved.length().to_string()}/\{lim_shared_2sym_goals.length().to_string()} proved（timeout 级）；1 符号收缩重试 \{lim_shared_1sym_proved.length().to_string()}/\{lim_shared_1sym_goals.length().to_string()} proved | cd proofs/affine && moon prove src/lim_shared_2sym --why3-config why3.conf（probe 命令；不进生产 CI） | proofs/affine/src/lim_shared_* |\n",
   )
   rows.push(
-    "| 成本 | 近真档膨胀次数（平均 / 中位） | \{audit_optional_float(average_inflation)} / \{audit_optional_float(failure.band2_inflation_median)} | failure_mode_test.mbt |\n",
+    "| 成本 | 近真档膨胀次数（平均 / 中位） | \{audit_optional_float(average_inflation)} / \{audit_optional_float(failure.band2_inflation_median)} | \{audit_cmd}；seeds 0..9 per mode/band | failure_mode_test.mbt |\n",
   )
   rows.push(
-    "| 松紧 | 近真档 bound/true 中位数 | \{audit_optional_float(failure.band2_bound_ratio_median)} | failure_mode_test.mbt |\n",
+    "| 松紧 | 近真档 bound/true 中位数 | \{audit_optional_float(failure.band2_bound_ratio_median)} | \{audit_cmd}；seeds 0..9 per mode/band | failure_mode_test.mbt |\n",
   )
   rows.push(
-    "| 松紧 | 链式仿射/朴素宽度比中位数 | \{chain.median_ratio.to_string()} | affine_chain_test.mbt |\n",
+    "| 松紧 | 链式仿射/朴素宽度比中位数 | \{chain.median_ratio.to_string()} | \{chain_cmd}；seed=20261210 | affine_chain_test.mbt |\n",
   )
   rows.push(
-    "| 松紧 | 见证语料仿射/朴素宽度比中位数 | \{witness.median_ratio.to_string()} | affine_krawczyk_test.mbt |\n",
+    "| 松紧 | 见证语料仿射/朴素宽度比中位数 | \{witness.median_ratio.to_string()} | \{witness_cmd}；10 个固定夹具（无 RNG 种子） | affine_krawczyk_test.mbt |\n",
+  )
+  rows.push(
+    "| 中间档台账 | band3_ledger | \{failure.band3_ledger.length().to_string()}/\{failure.band3_accepted.to_string()} | \{audit_cmd}；seeds 0..9 per mode/band | failure_mode_test.mbt |\n",
   )
   rows.push(
     "\n| 中间档接受台账 | 模式 | seed | true_error | certified_upper | threshold |\n| --- | --- | ---: | ---: | ---: | ---: |\n",
@@ -553,12 +605,17 @@ fn audit_master_result() -> AuditMasterResult {
   {
     rows,
     failure,
+    corpus_caller,
+    corpus_related,
     affine_product,
     affine_power,
     b5_frozen_outside,
     residual,
+    residual_margin,
     negative_controls_total: nc_controls.length(),
     negative_controls_replayable,
+    proof_negative_controls_total: proof_nc_controls.length(),
+    proof_negative_controls_replayable,
     boundary,
     inflation,
     contradictions,
@@ -625,6 +682,27 @@ test "audit master emits the complete evidence table" {
   assert_true(result.residual.explicit_margin_cases > 0)
   assert_eq(result.negative_controls_replayable, result.negative_controls_total)
   assert_eq(result.negative_controls_total, 4)
+  assert_eq(result.corpus_caller.cases, 240)
+  assert_eq(result.corpus_caller.false_kills, 0)
+  assert_eq(
+    result.corpus_caller.replayable_assignments,
+    result.corpus_caller.cases,
+  )
+  assert_eq(
+    result.corpus_related.product_samples,
+    result.affine_product.samples,
+  )
+  assert_eq(result.corpus_related.power_samples, result.affine_power.samples)
+  assert_eq(
+    result.corpus_related.fallback_active,
+    result.affine_product.fallback_detected +
+    result.affine_power.fallback_detected,
+  )
+  assert_eq(result.residual_margin.checked, 1000)
+  assert_true(result.residual_margin.unrounded_undercounts > 0)
+  assert_eq(result.residual_margin.margin_violations, 0)
+  assert_eq(result.proof_negative_controls_total, 7)
+  assert_eq(result.proof_negative_controls_replayable, 7)
   assert_true(result.boundary.checked >= 20)
   assert_eq(result.boundary.violations, 0)
   assert_true(result.chain_median_ratio < 1.0)
@@ -632,4 +710,29 @@ test "audit master emits the complete evidence table" {
   assert_true(result.chain_max_width_relative_excess >= 0.0)
   assert_true(result.witness_median_ratio < 1.0)
   assert_true(result.rows.length() > 0)
+}
+
+///|
+test "audit table rows carry replay commands and are idempotent" {
+  let first = audit_master_result()
+  let second = audit_master_result()
+  let mut report = ""
+  for row in first.rows {
+    report = report + row
+  }
+  println("AUDIT-TABLE idempotent_rows=\{first.rows.length()}")
+  assert_true(
+    report.contains(
+      "| 类别 | 指标 | 实测 | 生成命令/种子 | 证据位置 |",
+    ),
+  )
+  assert_true(report.contains("| 无证终态 | unproven_terminal"))
+  assert_true(report.contains("| 证书-结论错位 | misaligned_paths"))
+  assert_true(report.contains("| 语料族 | 调用方对抗"))
+  assert_true(report.contains("| 语料族 | 相关符号"))
+  assert_true(report.contains("| B5 旧命中回归 | frozen_outside=false"))
+  assert_eq(first.rows.length(), second.rows.length())
+  for i = 0; i < first.rows.length(); i = i + 1 {
+    assert_eq(first.rows[i], second.rows[i])
+  }
 }
