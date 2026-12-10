@@ -137,9 +137,12 @@ fn af_sum_abs_upper(
     if !af_is_finite(magnitude) {
       return Err(InvalidInterval)
     }
-    sum = next_up(sum + magnitude)
-    if !af_is_finite(sum) {
-      return Err(InvalidInterval)
+    // Use the zero-preserving upward helper. A raw next_up(0 + 0) would turn a
+    // genuinely zero coefficient radius into the minimum subnormal, which can
+    // make a harmless divisor look like it reaches zero (WP-5).
+    sum = match af_round_up_nonnegative(sum + magnitude) {
+      Ok(value) => value
+      Err(error) => return Err(error)
     }
   }
   Ok(sum)
