@@ -1,0 +1,13 @@
+lemma unsound_one_ulp_hull(
+  lower : Int32,
+  upper : Int32,
+  center : Int32,
+  radius : Int32,
+) where {
+  proof_require: lower <= center,
+  proof_require: center <= upper,
+  proof_require: 1 <= upper - center,
+  proof_require: radius == upper - center - 1,
+  proof_ensure: upper <= center + radius,
+} {
+}
