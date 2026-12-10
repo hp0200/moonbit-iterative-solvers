@@ -1,0 +1,29 @@
+name: Nightly corpus
+
+on:
+  schedule:
+    - cron: "17 3 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  corpus:
+    name: nightly corpus
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Install MoonBit
+        run: |
+          export MOONBIT_INSTALL_VERSION="0.10.19+bee578715"
+          curl -fsSL https://cli.moonbitlang.com/install/unix.sh | bash
+          echo "$HOME/.moon/bin" >> "$GITHUB_PATH"
+
+      - name: Update registry index
+        run: moon update
+
+      - name: Run expanded corpus
+        run: moon test src/verification/corpus_registry_test.mbt --include-skipped --no-parallelize --filter "Nightly*"
