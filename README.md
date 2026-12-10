@@ -2,6 +2,84 @@
 
 **面向 AI Agent 的零依赖数值诊断与矛盾检测层**
 
+## 三条机器可查性质
+
+以下三句是本库对外申报的承重性质。每个数字都在紧邻处绑定
+`docs/audit-report.md` 的行号、可重放的 PowerShell 命令和种子；命令以
+`$LASTEXITCODE == 0` 为通过条件，不以终端观感为准。
+
+### 1. 判决即证明
+
+任何终态要么是 `Proof`、要么是 `NotVerifiable`，系统里不存在“无证判决”。证据：
+`unproven_terminal=0 / misaligned_paths=0（cases=480）`。
+
+**自证**：
+
+```powershell
+moon test src/verification/judgment_test.mbt --no-parallelize --filter "judge terminal*"
+if ($LASTEXITCODE -ne 0) { throw "judgment anchors failed" }
+```
+
+期望关键字：`unproven_terminal=0`、`misaligned_paths=0`。审计锚点：
+`docs/audit-report.md:117`（`unproven_terminal` 0/480）与
+`docs/audit-report.md:118`（`misaligned_paths` 0/480）。固定语料，无 RNG 种子。
+
+### 2. 包围有效性
+
+仿射 advisory 与 naive sound hull 在 `10,500,000` 样本、`Aᵏ` 连乘、共享符号复用下
+`0` 命中（真值域永不被漏包）；clip 内缩已隔离。证据：`product 10,000,000/0`、
+`power 100,000/0`、`fallback_active=1779`、`B5 frozen_outside=false`。
+
+**自证**：
+
+```powershell
+moon test src/verification/affine_adversarial_test.mbt --no-parallelize --filter "AA *"
+if ($LASTEXITCODE -ne 0) { throw "AA corpus failed" }
+moon test src/verification/rejection_regression_test.mbt --no-parallelize --filter "B5*"
+if ($LASTEXITCODE -ne 0) { throw "B5 regression failed" }
+```
+
+期望关键字：`AA product samples=10000000 hits=0`、`AA power samples=100000 hits=0`、
+`B5 frozen counterexample ... outside=false`、`B5 totals samples=10500000 hits=0`。
+审计锚点：`docs/audit-report.md:121`（相关符号语料）、
+`docs/audit-report.md:127`（仿射 product/power）、
+`docs/audit-report.md:128`（`fallback_active=1779`）、
+`docs/audit-report.md:132`（B5 `outside=false`）。种子：product `2026120905`、
+power `2026121001`、B5 冻结夹具 `2026128713`。`10,500,000` 是该 B5 命令输出的总计；
+product 与 power 是独立审计行。
+
+### 3. 残差有显式余量
+
+残差上界链显式乘 `(1+ε)`，`ε` 由 `γ_n` 向上舍入推导（非手调），
+`undercounts=0`、`margin_violations=0`、`explicit=true`。证据：`B6 checked=145`、
+`WP-3 checked=1000`、`unrounded_undercounts=513`（证明余量确有作用）、
+`margin_violations=0`。
+
+**自证**：
+
+```powershell
+moon test src/verification/rejection_regression_test.mbt --no-parallelize --filter "B6*"
+if ($LASTEXITCODE -ne 0) { throw "B6 residual margin failed" }
+moon test src/verification/affine_residual_margin_test.mbt --no-parallelize
+if ($LASTEXITCODE -ne 0) { throw "WP-3 residual corpus failed" }
+```
+
+期望关键字：`B6 checked=145`、`undercounts=0`、`margin_violations=0`、
+`explicit_margin_cases=145`、`ARM corpus checked=1000 unrounded_undercounts=513`。
+审计锚点：`docs/audit-report.md:129`（`undercounts=0`、`margin_violations=0`、
+`explicit_margin_cases=145`、`unrounded_undercounts=513`、`explicit=true`、
+`independent_checked=1000`）。种子：B6 `2026120907`、WP-3 `2026121101`。
+
+### 边界
+
+- 形式化行是 `moon prove` transcript 镜像，需要 Z3 5.5.0，不进生产 CI；它证明的是整数
+  骨架，不是生产 Float/IEEE-754 实现。
+- κ 严格下界与 κ 严格上界仍为 `certificate=None`，只返回 `NotVerifiable` 并点名路径；
+  κ 链证书留待后续阶段。
+- 仿射后端是 advisory-only；证明链永远以 naive 重放为准，二者不一致时以 naive 为准。
+- 调用方盒矛盾只产生 `BoxExclusionWitness` 附注，不产生候选级拒绝。
+- 模型与实现的对应关系仍是后续工作；本节的机器性质不把形式化骨架等同于生产实现。
+
 > 仓库标识 `moonbit-iterative-solvers` 为初版遗留命名，
 > 当前职责已收敛为诊断、验证与矛盾检测层，命名保留以维持已发布包
 > 与提交历史的连续性。
