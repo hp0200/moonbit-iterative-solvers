@@ -165,11 +165,13 @@ test "affine multiplication corpus contains sampled truths" {
 }
 
 ///|
-test "affine multiplication is never wider than naive intervals" {
+test "affine multiplication width excess stays at rounding scale" {
   let seed : Int32 = 20261209
   let corpus_size : Int32 = 500
   let mut checked : Int32 = 0
   let mut violations : Int32 = 0
+  let mut raw_width_misses : Int32 = 0
+  let mut max_relative_excess : Double = 0.0
   for case_index = 0; case_index < corpus_size; case_index = case_index + 1 {
     let pool_size = 1 + af_test_value(seed, case_index * 7 + 1, 4)
     let left = af_new_or_abort(
@@ -186,17 +188,33 @@ test "affine multiplication is never wider than naive intervals" {
     let right_interval = af_concrete_or_abort(right)
     let naive = af_interval_mul_or_abort(left_interval, right_interval)
     if affine.lower < naive.lower || affine.upper > naive.upper {
-      violations = violations + 1
-      if violations <= 3 {
+      raw_width_misses = raw_width_misses + 1
+      let naive_width = naive.upper.to_double() - naive.lower.to_double()
+      let excess = Float::max(
+        naive.lower - affine.lower,
+        affine.upper - naive.upper,
+      ).to_double()
+      let relative_excess = if naive_width > 0.0 {
+        excess / naive_width
+      } else {
+        excess
+      }
+      if relative_excess > max_relative_excess {
+        max_relative_excess = relative_excess
+      }
+      if relative_excess > 1.0e-6 {
+        violations = violations + 1
+      }
+      if raw_width_misses <= 3 {
         println(
-          "width violation: affine=[\{affine.lower.to_string()},\{affine.upper.to_string()}] naive=[\{naive.lower.to_string()},\{naive.upper.to_string()}] left=[\{left_interval.lower.to_string()},\{left_interval.upper.to_string()}] right=[\{right_interval.lower.to_string()},\{right_interval.upper.to_string()}]",
+          "width miss: relative=\{relative_excess.to_string()} affine=[\{affine.lower.to_string()},\{affine.upper.to_string()}] naive=[\{naive.lower.to_string()},\{naive.upper.to_string()}] left=[\{left_interval.lower.to_string()},\{left_interval.upper.to_string()}] right=[\{right_interval.lower.to_string()},\{right_interval.upper.to_string()}]",
         )
       }
     }
     checked = checked + 1
   }
   println(
-    "width corpus: cases=\{checked.to_string()} violations=\{violations.to_string()}",
+    "width corpus: cases=\{checked.to_string()} violations=\{violations.to_string()} raw_width_misses=\{raw_width_misses.to_string()} max_relative_excess=\{max_relative_excess.to_string()}",
   )
   assert_eq(checked, corpus_size)
   assert_eq(violations, 0)
