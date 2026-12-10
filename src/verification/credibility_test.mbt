@@ -89,9 +89,9 @@ test "interval newton converges from a wide box" {
 // 数学依据：A = diag(1e-6, 1)，b = (1e-12, 1)，精确解为 x* = (1e-6, 1)。
 // 候选 x_hat = (0, 1) 位于框 [-1, 0] x [0.5, 1.5] 内，但精确解第一维在框外。
 // 前置残差下界约为 1e-12，不会抢在区间路径之前拒绝；Krawczyk 像的第一维约为 1，
-// 与候选框交集为空，因此仍由区间矛盾否定候选框。
-// 期望路径：Interval Newton -> ProvenContradiction / Rejected。
-test "interval newton contradiction rejects a large-residual candidate" {
+// 与候选框交集为空。该矛盾只证明“给定盒内无解”，不能推出候选超限。
+// 期望路径：Interval Newton -> ProvenContradiction -> NotVerifiable + advice。
+test "interval newton box contradiction is advice rather than rejection" {
   let matrix : Array[Array[@verification.Interval]] = [
     [
       @verification.Interval::new(1.0e-6, 1.0e-6),
@@ -133,8 +133,12 @@ test "interval newton contradiction rejects a large-residual candidate" {
     initial_box~,
     tolerance=1.0e-6,
   )
-  assert_true(@verification.CredibilityVerdict::is_rejected(report.verdict))
+  assert_true(
+    @verification.CredibilityVerdict::is_not_verifiable(report.verdict),
+  )
   assert_eq(report.used_method.label(), "IntervalNewton")
+  assert_eq(report.certificate is None, true)
+  assert_eq(report.advice is Some(_), true)
 }
 
 ///|
@@ -142,13 +146,18 @@ test "interval newton contradiction rejects a large-residual candidate" {
 // Neumann 上界给出 kappa_upper = ||A||_inf ||R||_inf = 1e4，矩阵病态但收缩条件成立。
 // 候选 x_hat = (0.1, 1e-4) 的残差约为 0.1；免 kappa 前置门得到 d_lower ≈ 0.1，
 // 不超过阈值 0.2，因此继续进入第二道 kappa 下界。严格相对误差下界约为
-// ||r|| / (kappa_upper ||b||) ≈ 10，高于阈值 0.2，因此由第二道拒绝。
-// 期望路径：StrictKappaUpper -> Rejected。
-test "strict kappa upper path rejects when the lower bound exceeds threshold" {
+// ||r|| / (kappa_upper ||b||) ≈ 10，高于阈值 0.2；κ 链证书尚未实现，故只能
+// 作为 advice，不能形成终态拒绝。
+// 期望路径：StrictKappaUpper -> NotVerifiable + advice。
+test "strict kappa rejection is downgraded to advice" {
   let matrix : Array[Array[Float]] = [[1.0, 0.0], [0.0, 1.0e-4]]
   let b : Array[Float] = [1.0e-6, 1.0e-10]
   let candidate : Array[Float] = [0.1, 1.0e-4]
   let inverse_approx : Array[Array[Float]] = [[1.0, 0.0], [0.0, 1.0e4]]
+  let initial_box = @verification.IntervalVector::new([
+    @verification.Interval::new(2.0, 4.0),
+    @verification.Interval::new(2.0, 4.0),
+  ])
   match @verification.compute_kappa_upper(matrix, inverse_approx) {
     Some(kappa) => assert_true(kappa > 1.0e3)
     None => abort("||I - A R|| < 1 must produce a strict kappa upper bound")
@@ -158,9 +167,12 @@ test "strict kappa upper path rejects when the lower bound exceeds threshold" {
     b,
     candidate,
     inverse_approx~,
+    initial_box~,
     tolerance=0.2,
   )
-  assert_true(@verification.CredibilityVerdict::is_rejected(report.verdict))
+  assert_true(
+    @verification.CredibilityVerdict::is_not_verifiable(report.verdict),
+  )
   assert_eq(report.used_method.label(), "StrictKappaUpper")
   match report.kappa_upper {
     Some(kappa) => assert_true(kappa > 1.0e3)
@@ -171,14 +183,20 @@ test "strict kappa upper path rejects when the lower bound exceeds threshold" {
       abort("a rejected candidate must not expose an error upper bound")
     None => ()
   }
+  assert_true(report.certificate is None)
+  match report.advice {
+    Some(value) =>
+      assert_true(value.message.contains("κ 链证书尚未实现"))
+    None => abort("the downgraded kappa rejection must keep advice")
+  }
 }
 
 ///|
 // 数学依据：与上一测试相同，A R = I，因此 Neumann 严格上界可用且 kappa_upper ≈ 1e4。
 // 精确解 x = (1, 1) 的数学残差为零；区间向外舍入只产生机器 epsilon 量级的残差，
-// 乘上 kappa_upper 后仍小于 1e-2，严格误差上界支撑肯定结论。
-// 期望路径：StrictKappaUpper -> NoContradictionFound。
-test "strict kappa upper path accepts within threshold" {
+// 乘上 kappa_upper 后仍小于 1e-2。κ 链证书尚未实现，故该上界也仅作 advice；
+// 后续膨胀可能另行签发候选包围证书。
+test "kappa acceptance advice cannot bypass the final enclosure proof" {
   let matrix : Array[Array[Float]] = [[1.0, 0.0], [0.0, 1.0e-4]]
   let b : Array[Float] = [1.0, 1.0e-4]
   let exact : Array[Float] = [1.0, 1.0]
@@ -190,20 +208,13 @@ test "strict kappa upper path accepts within threshold" {
     inverse_approx~,
     tolerance=1.0e-2,
   )
-  assert_true(
-    @verification.CredibilityVerdict::is_no_contradiction_found(report.verdict),
-  )
-  assert_eq(report.used_method.label(), "StrictKappaUpper")
-  match report.kappa_upper {
-    Some(kappa) => assert_true(kappa > 1.0e3)
-    None => abort("acceptance by this path must record kappa_upper")
-  }
-  match report.error_upper_bound {
+  assert_true(report.verdict.is_no_contradiction_found())
+  assert_eq(report.used_method.label(), "CandidateEnclosure")
+  assert_true(report.certificate is Some(_))
+  match report.candidate_error_upper {
     Some(bound) => assert_true(bound >= 0.0 && bound <= 1.0e-2)
-    None =>
-      abort("strict acceptance must record its relative-error upper bound")
+    None => abort("the final enclosure must record its candidate upper bound")
   }
-  assert_true(report.reason.contains("不构成正确性保证"))
 }
 
 ///|
@@ -268,9 +279,9 @@ test "unverifiable when neither strict path can decide" {
 
 ///|
 // 数学依据：A = diag(2, 4)、b = (4, 8)，精确解 x = (2, 2) 满足 b - A x = 0。
-// 选择 R = A^{-1} 后 ||I - A R|| = 0，Neumann 严格上界可用；零数学残差使严格误差下界为零，
-// 不可能超过任何非负阈值。因此该输入只能得到 NoContradictionFound 或不可验证，绝不能被拒绝。
-// 期望路径：StrictKappaUpper -> NoContradictionFound；断言非 Rejected。
+// 选择 R = A^{-1} 后 ||I - A R|| = 0，Neumann 严格上界可用；κ 上界只作 advice，
+// 最终接受必须由膨胀签发的候选包围证书支撑。
+// 期望路径：StrictKappaUpper advice -> 膨胀 -> CandidateEnclosure。
 test "an exact solution is never rejected" {
   let matrix : Array[Array[Float]] = [[2.0, 0.0], [0.0, 4.0]]
   let b : Array[Float] = [4.0, 8.0]
@@ -287,7 +298,8 @@ test "an exact solution is never rejected" {
   assert_true(
     @verification.CredibilityVerdict::is_no_contradiction_found(report.verdict),
   )
-  assert_eq(report.used_method.label(), "StrictKappaUpper")
+  assert_eq(report.used_method.label(), "CandidateEnclosure")
+  assert_true(report.certificate is Some(_))
 }
 
 ///|
@@ -313,9 +325,10 @@ test "invalid input is unverifiable rather than rejected" {
 
 ///|
 // 数学依据：A = diag(2, 4)，默认 Jacobi 近似逆为 diag(1/2, 1/4) = A^{-1}。
-// 因而 ||I - A R|| = 0，Neumann 上界可用；精确解残差为零，严格上界不超过阈值。
-// 期望路径：未显式提供 R 时使用 Jacobi 近似逆 -> StrictKappaUpper -> NoContradictionFound。
-test "default jacobi inverse reaches the strict path" {
+// 因而 ||I - A R|| = 0，Neumann 上界可用；精确解残差为零。κ 上界只作 advice，
+// 最终由膨胀签发 CandidateEnclosure 证明。
+// 期望路径：Jacobi 逆 -> StrictKappaUpper advice -> CandidateEnclosure。
+test "default jacobi inverse reaches the candidate enclosure proof" {
   let matrix : Array[Array[Float]] = [[2.0, 0.0], [0.0, 4.0]]
   let b : Array[Float] = [4.0, 8.0]
   let exact : Array[Float] = [2.0, 2.0]
@@ -328,18 +341,16 @@ test "default jacobi inverse reaches the strict path" {
   assert_true(
     @verification.CredibilityVerdict::is_no_contradiction_found(report.verdict),
   )
-  assert_eq(report.used_method.label(), "StrictKappaUpper")
-  match report.kappa_upper {
-    Some(kappa) => assert_true(kappa >= 1.0)
-    None => abort("the Jacobi fallback must support the strict kappa path")
-  }
+  assert_eq(report.used_method.label(), "CandidateEnclosure")
+  assert_true(report.certificate is Some(_))
 }
 
 ///|
 // 数学依据：b = 1e-6，候选 x_hat = 0.5 不在初始框 [2, 4] 内，因此区间 Newton 的交集为空
 // 不能作为否定候选点的证据。免 kappa 前置门的 d_lower ≈ 0.5，不超过阈值 0.6；
-// 判定随后安全跳过区间路径，改由严格 Neumann 下界处理。
-// 期望路径：box excludes candidate -> StrictKappaUpper -> Rejected。
+// 判定随后安全跳过区间路径。严格 Neumann 下界仅作 advice，且显式供盒不触发
+// 自认证膨胀，因此最终只能是 NotVerifiable。
+// 期望路径：box excludes candidate -> StrictKappaUpper advice -> NotVerifiable。
 test "an excluding box does not force an interval contradiction" {
   let matrix : Array[Array[Float]] = [[1.0]]
   let b : Array[Float] = [1.0e-6]
@@ -356,8 +367,11 @@ test "an excluding box does not force an interval contradiction" {
     initial_box~,
     tolerance=0.6,
   )
-  assert_true(@verification.CredibilityVerdict::is_rejected(report.verdict))
+  assert_true(
+    @verification.CredibilityVerdict::is_not_verifiable(report.verdict),
+  )
   assert_eq(report.used_method.label(), "StrictKappaUpper")
+  assert_true(report.certificate is None)
 }
 
 ///|
