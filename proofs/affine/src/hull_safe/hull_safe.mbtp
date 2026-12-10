@@ -1,0 +1,18 @@
+lemma sound_hull_covers(
+  lower : Int32,
+  upper : Int32,
+  center : Int32,
+  radius : Int32,
+  x : Int32,
+) where {
+  proof_require: lower <= center,
+  proof_require: center <= upper,
+  proof_require: 0 <= radius,
+  proof_require: center - lower <= radius,
+  proof_require: upper - center <= radius,
+  proof_require: lower <= x,
+  proof_require: x <= upper,
+  proof_ensure: center - radius <= x,
+  proof_ensure: x <= center + radius,
+} {
+}
