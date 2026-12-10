@@ -6,10 +6,6 @@
 // state. The six cases below are intentionally named with their review round.
 
 ///|
-// B3/B4 are now must-pass: terminal judgments require a candidate proof, so a
-// caller-box contradiction is advice only. B5 remains a live affine-core defect
-// outside the decision chain; only its zero-hit assertion stays quarantined.
-let rr_enable_b5_expected_red_assertions : Bool = false
 
 ///|
 fn rr_hash(seed : Int32, index : Int32, salt : Int32) -> Int32 {
@@ -737,10 +733,10 @@ fn rr_run_chain_corpus(
 }
 
 ///|
-// Frozen B5 counterexample, discovered by the full-random sweep at
+// Historical B5 counterexample, discovered by the full-random sweep at
 // structure=459, sample=4898, seed=2026120905. The sampled symbol is
-// rr_unit(2026120905 + 459*17 + 5, 4898*3 + 1, 1) = -1.0. Keeping the four
-// Float literals and both indices here makes the hit independently replayable.
+// rr_unit(2026120905 + 459*17 + 5, 4898*3 + 1, 1) = -1.0. The fixture is kept
+// permanently so the old unsound clip can never silently return.
 fn rr_b5_hit_concrete() -> @verification.Interval {
   let left = match rr_form(-1.9917582, [-1.9608669]) {
     Some(value) => value
@@ -783,12 +779,12 @@ fn rr_b5_hit_reproduces() -> Bool {
 ///|
 // B5[r3-affine] Directed affine counterexample search.
 //
-// The corpus covers shared noise symbols, the clipping branch, near-zero
+// The corpus covers shared noise symbols, the naive-fallback branch, near-zero
 // centers, depth-4..6 mixed chains, and a larger fully random shared-structure
 // sweep. Truth is evaluated in Double from the Float coefficients; any Float
-// interval that excludes it is a hit. The sweep finds one live hit, frozen in
-// `rr_b5_hit_*`; the zero-hit assertion is quarantined with B3/B4 until fixed.
-test "B5[r3-affine] affine enclosure search records the frozen counterexample" {
+// interval that excludes it is a hit. The historical frozen fixture must no
+// longer reproduce, and the live corpus must have zero hits.
+test "B5[r3-affine] affine enclosure search has zero live hits" {
   let frozen_concrete = rr_b5_hit_concrete()
   let frozen_truth = rr_b5_hit_truth()
   let frozen_hit = rr_b5_hit_reproduces()
@@ -845,15 +841,9 @@ test "B5[r3-affine] affine enclosure search records the frozen counterexample" {
   println(
     "B5 totals samples=\{total_samples} hits=\{total_hits} errors=\{total_errors} clip_active=\{clip.clip_detected + random_shared.clip_detected + full_random.clip_detected}",
   )
-  if total_hits == 0 {
-    println(
-      "B5 zero-hit archive; residual suspects: affine.mbt clip rounding (215-274), center outward rounding after residual (355-367), concrete center+/-radius rounding, div remainder (1-rho), overflow Err fallbacks",
-    )
-  } else {
-    println(
-      "B5 live-hit archive: frozen counterexample is asserted below; residual suspects remain affine.mbt center outward rounding, concrete radius accumulation, and clip boundary rounding",
-    )
-  }
+  println(
+    "B5 zero-hit archive; unsafe intersection clip replaced by the naive sound hull fallback; frozen old hit outside=\{frozen_hit}",
+  )
   assert_true(shared.samples >= 100000)
   assert_true(clip.samples >= 100000)
   assert_true(near_zero.samples >= 100000)
@@ -864,11 +854,8 @@ test "B5[r3-affine] affine enclosure search records the frozen counterexample" {
   assert_true(chain_max <= 6)
   assert_true(clip.clip_detected > 0)
   assert_eq(total_errors, 0)
-  assert_true(frozen_hit)
-  if rr_enable_b5_expected_red_assertions {
-    assert_eq(total_hits, 0)
-    assert_false(frozen_hit)
-  }
+  assert_eq(total_hits, 0)
+  assert_false(frozen_hit)
 }
 
 ///|
