@@ -1,17 +1,15 @@
 ///|
 /// Three-state conclusion about whether a solution can be trusted.
 ///
-/// `NoContradictionFound` means interval Newton certified a bounded box, or a
-/// strict Neumann-series error upper bound is below the configured threshold.
-/// It remains a falsification-layer result, not a correctness guarantee.
-/// `Rejected` is produced by a candidate-specific error lower bound above the
-/// threshold, by a Krawczyk contradiction, or by a strict relative-error lower
-/// bound above the threshold. `NotVerifiableFromResidual` means no strict path
-/// decides.
+/// These historical report states are an adapter over the proof-gated
+/// `Judgment` API. A terminal `NoContradictionFound` is valid only with a
+/// candidate-bound acceptance certificate; a terminal `Rejected` is valid only
+/// with a candidate-bound refutation certificate. κ bounds and caller-box
+/// contradictions are advice only. `NotVerifiableFromResidual` means no
+/// replayable terminal proof was produced.
 pub(all) enum CredibilityVerdict {
-  /// 本结论**不构成正确性保证**。它仅表示：在候选误差下界、残差容差、
-  /// 条件数阈值与误差上界检验下，未发现足以否定该解的证据。肯定性结论由
-  /// 区间 Newton 或 Neumann 级数严格上界支撑；幂迭代下界不参与判定。
+  /// 本结论**不构成正确性保证**。它仅表示候选端点上界证书成立。
+  /// κ 上界、仿射后端与盒级结论只作为附注；幂迭代下界不参与判定。
   /// 本库定位是证伪层 / 矛盾检测层，只报真阳性，不声称避免假阳性。
   NoContradictionFound
   Rejected
@@ -76,18 +74,19 @@ pub fn CredibilityVerdict::is_not_verifiable(self : CredibilityVerdict) -> Bool 
 ///|
 /// Credibility report for a candidate solution.
 ///
-/// `error_upper_bound` is present for `NoContradictionFound` produced by the
-/// strict Neumann path. It is the strictly rounded relative-error upper bound.
-/// `used_method` records the strict path. `kappa_upper` is the strict
+/// `error_upper_bound` is the strictly rounded Neumann diagnostic value. It may
+/// be present on a `NotVerifiableFromResidual` advice, where it is not a
+/// terminal proof. `used_method` records the diagnostic path. `kappa_upper` is the strict
 /// Neumann-series bound when available, and `interval_radius` is the certified
 /// Krawczyk box radius when interval Newton produced a bounded result.
 /// `candidate_distance_upper` and `candidate_error_upper` are present when a
 /// bounded Krawczyk box supports acceptance through the candidate-aware
 /// enclosure predicate. The latter is the outward-rounded maximum distance
 /// from the candidate to either endpoint of the certified box in each
-/// component. `certificate` carries a self-contained terminal certificate when
-/// the verdict is backed by the certificate-enabled acceptance, lower-bound, or
-/// Newton-contradiction path; `NotVerifiableFromResidual` never carries one.
+/// component. `certificate` carries a self-contained terminal certificate only
+/// for a candidate-bound acceptance or refutation. `advice` records κ
+/// diagnostics or box-exclusion witnesses that do not form a judgment.
+/// `NotVerifiableFromResidual` never carries a certificate.
 pub struct CredibilityReport {
   verdict : CredibilityVerdict
   residual_norm : Float
@@ -101,6 +100,7 @@ pub struct CredibilityReport {
   candidate_distance_upper : Float?
   candidate_error_upper : Float?
   certificate : CredibilityCertificate?
+  advice : JudgmentAdvice?
 }
 
 ///|
@@ -117,6 +117,7 @@ pub fn CredibilityReport::new(
   candidate_distance_upper? : Float,
   candidate_error_upper? : Float,
   certificate? : CredibilityCertificate,
+  advice? : JudgmentAdvice,
 ) -> CredibilityReport {
   {
     verdict,
@@ -131,86 +132,94 @@ pub fn CredibilityReport::new(
     candidate_distance_upper,
     candidate_error_upper,
     certificate,
+    advice,
   }
 }
 
 ///|
-fn report_with_reason(
-  report : CredibilityReport,
+fn report_build(
+  verdict : CredibilityVerdict,
+  residual_norm : Float,
+  relative_residual : Float,
+  condition_estimate : ConditionEstimate,
+  error_upper_bound : Double?,
   reason : String,
+  used_method : VerificationMethod,
+  kappa_upper : Float?,
+  interval_radius : Float?,
+  candidate_distance_upper : Float?,
+  candidate_error_upper : Float?,
+  certificate : CredibilityCertificate?,
+  advice : JudgmentAdvice?,
 ) -> CredibilityReport {
-  match (report.candidate_distance_upper, report.candidate_error_upper) {
-    (Some(distance), Some(combined)) =>
-      CredibilityReport::new(
-        report.verdict,
-        report.residual_norm,
-        report.relative_residual,
-        report.condition_estimate,
-        report.error_upper_bound,
-        reason,
-        report.used_method,
-        report.kappa_upper,
-        report.interval_radius,
-        candidate_distance_upper=distance,
-        candidate_error_upper=combined,
-      )
-    _ =>
-      CredibilityReport::new(
-        report.verdict,
-        report.residual_norm,
-        report.relative_residual,
-        report.condition_estimate,
-        report.error_upper_bound,
-        reason,
-        report.used_method,
-        report.kappa_upper,
-        report.interval_radius,
-      )
+  {
+    verdict,
+    residual_norm,
+    relative_residual,
+    condition_estimate,
+    error_upper_bound,
+    reason,
+    used_method,
+    kappa_upper,
+    interval_radius,
+    candidate_distance_upper,
+    candidate_error_upper,
+    certificate,
+    advice,
   }
 }
 
 ///|
-/// Name the proof path of a terminal rejection that has no replayable
-/// certificate. The explicit `certificate == None` remains visible to callers;
-/// the reason text only explains why that terminal conclusion cannot yet be
-/// replayed by the minimal certificate verifier.
-fn unreplayable_rejection_note(report : CredibilityReport) -> String {
-  match report.used_method {
-    IntervalNewton =>
-      "该拒绝由 Newton 矛盾判定，但固定 naive 重放未能复现 X ∩ K(X) = ∅，暂不可第三方重放。"
-    StrictKappaUpper =>
-      "该拒绝由 κ 严格下界判定，重放证明暂未纳入证书体系。"
-    CandidateEnclosure | None => "该拒绝结论暂不可第三方重放。"
-  }
-}
-
-///|
-/// Terminal reports without a replayable certificate must say so explicitly.
-/// This keeps the contract's promise no larger than observable behavior.
+/// A terminal verdict without a candidate-bound replayable proof is not a
+/// judgment. Downgrade it to `NotVerifiableFromResidual` and preserve the
+/// diagnostic reason as advice. This is the runtime counterpart of the
+/// `Judgment` type gate.
 fn finalize_terminal_report(report : CredibilityReport) -> CredibilityReport {
-  match report.certificate {
-    Some(_) => report
-    None =>
-      if report.verdict.is_no_contradiction_found() {
-        if report.reason.contains("该接受结论暂不可第三方重放") {
-          report
-        } else {
-          report_with_reason(
-            report,
-            "\{report.reason} 该接受结论暂不可第三方重放。",
-          )
-        }
-      } else if report.verdict.is_rejected() {
-        let note = unreplayable_rejection_note(report)
-        if report.reason.contains(note) {
-          report
-        } else {
-          report_with_reason(report, "\{report.reason} \{note}")
-        }
-      } else {
-        report
-      }
+  let has_matching_proof = match (report.verdict, report.certificate) {
+    (NoContradictionFound, Some(CredibilityCertificate::Acceptance(_))) => true
+    (Rejected, Some(CredibilityCertificate::Refutation(_))) => true
+    _ => false
   }
+  if has_matching_proof {
+    return report
+  }
+  let advice = match (report.advice, report.certificate) {
+    (Some(value), _) => value
+    (None, Some(CredibilityCertificate::Contradiction(value))) =>
+      JudgmentAdvice::new(
+        box_exclusion_claim,
+        VerificationMethod::IntervalNewton,
+        box_exclusion=BoxExclusionWitness::new(value),
+      )
+    (None, _) =>
+      JudgmentAdvice::new(
+        "\{report.reason} 未签发可重放证书，按“判定即证明”契约降级为 NotVerifiable。",
+        report.used_method,
+      )
+  }
+  if report.verdict.is_not_verifiable() && report.certificate is None {
+    return report
+  }
+  let message = if report.verdict.is_not_verifiable() {
+    "\{report.reason} 该附注不携带可重放证书。"
+  } else {
+    "\{report.reason} 未签发可重放证书，按“判定即证明”契约降级为 NotVerifiable。"
+  }
+  report_build(
+    NotVerifiableFromResidual,
+    report.residual_norm,
+    report.relative_residual,
+    report.condition_estimate,
+    report.error_upper_bound,
+    message,
+    report.used_method,
+    report.kappa_upper,
+    report.interval_radius,
+    report.candidate_distance_upper,
+    report.candidate_error_upper,
+    None,
+    Some(advice),
+  )
 }
 
 ///|
@@ -574,28 +583,38 @@ fn strict_kappa_report(
         matrix, b, x, inverse_approx, kappa_upper,
       )
       if lower > threshold {
+        let message = "κ 严格相对误差下界 \{lower.to_string()} 超过阈值 \{threshold.to_string()}（kappa_upper = \{kappa_upper.to_string()}）。κ 链证书尚未实现，该拒绝仅作附注，不构成终态判决。"
         CredibilityReport::new(
-          Rejected,
+          NotVerifiableFromResidual,
           residual_norm,
           relative_residual,
           estimate,
           Option::None,
-          "严格相对误差下界 \{lower.to_string()} 超过阈值 \{threshold.to_string()}（kappa_upper = \{kappa_upper.to_string()}）。",
+          message,
           VerificationMethod::StrictKappaUpper,
           Some(kappa_upper),
           interval_radius,
+          advice=JudgmentAdvice::new(
+            message,
+            VerificationMethod::StrictKappaUpper,
+          ),
         )
       } else if upper <= threshold {
+        let message = "κ 严格相对误差上界 \{upper.to_string()} 不超过阈值 \{threshold.to_string()}（kappa_upper = \{kappa_upper.to_string()}）。κ 链证书尚未实现，该接受仅作附注，不构成终态判决。"
         CredibilityReport::new(
-          NoContradictionFound,
+          NotVerifiableFromResidual,
           residual_norm,
           relative_residual,
           estimate,
           Some(upper.to_double()),
-          "Neumann 级数严格相对误差上界 \{upper.to_string()} 不超过阈值 \{threshold.to_string()}，未发现矛盾（kappa_upper = \{kappa_upper.to_string()}）。本结论不构成正确性保证。",
+          message,
           VerificationMethod::StrictKappaUpper,
           Some(kappa_upper),
           interval_radius,
+          advice=JudgmentAdvice::new(
+            message,
+            VerificationMethod::StrictKappaUpper,
+          ),
         )
       } else {
         CredibilityReport::new(
@@ -828,16 +847,21 @@ fn inflation_fallback_report(
   base : CredibilityReport,
   outcome : InflationOutcome,
 ) -> CredibilityReport {
-  CredibilityReport::new(
+  let message = "\{base.reason} 自认证膨胀未产生可接受的候选包围：inflation_iterations = \{outcome.iterations.to_string()}，kmax = \{inflation_kmax.to_string()}，stop = \{outcome.stop_reason}。"
+  report_build(
     base.verdict,
     base.residual_norm,
     base.relative_residual,
     base.condition_estimate,
     base.error_upper_bound,
-    "\{base.reason} 自认证膨胀未产生可接受的候选包围：inflation_iterations = \{outcome.iterations.to_string()}，kmax = \{inflation_kmax.to_string()}，stop = \{outcome.stop_reason}。",
+    message,
     base.used_method,
     base.kappa_upper,
     base.interval_radius,
+    base.candidate_distance_upper,
+    base.candidate_error_upper,
+    base.certificate,
+    base.advice,
   )
 }
 
@@ -911,28 +935,75 @@ fn issue_refutation_certificate(
   threshold : Float,
 ) -> CredibilityCertificate? {
   match RefutationCertificate::issue(matrix, b, x, threshold) {
-    Option::Some(value) =>
-      Option::Some(CredibilityCertificate::Refutation(value))
+    Option::Some(value) => {
+      let wrapped = CredibilityCertificate::Refutation(value)
+      if verify_certificate(wrapped, matrix, b, x) {
+        Option::Some(wrapped)
+      } else {
+        Option::None
+      }
+    }
     Option::None => Option::None
   }
 }
 
 ///|
-fn issue_contradiction_certificate(
+fn box_exclusion_advice(
   matrix : Array[Array[Float]],
   b : Array[Float],
   inverse_approx : Array[Array[Float]],
   box : IntervalVector?,
-) -> CredibilityCertificate? {
+) -> JudgmentAdvice {
   let witness = match box {
     Option::Some(value) => value
-    Option::None => return Option::None
+    Option::None =>
+      return JudgmentAdvice::new(
+        box_exclusion_claim,
+        VerificationMethod::IntervalNewton,
+      )
   }
   match ContradictionCertificate::issue(matrix, b, inverse_approx, witness) {
-    Option::Some(value) =>
-      Option::Some(CredibilityCertificate::Contradiction(value))
-    Option::None => Option::None
+    Option::Some(certificate) =>
+      JudgmentAdvice::new(
+        box_exclusion_claim,
+        VerificationMethod::IntervalNewton,
+        box_exclusion=BoxExclusionWitness::new(certificate),
+      )
+    Option::None =>
+      JudgmentAdvice::new(
+        box_exclusion_claim,
+        VerificationMethod::IntervalNewton,
+      )
   }
+}
+
+///|
+fn box_exclusion_report(
+  residual_norm : Float,
+  relative_residual : Float,
+  estimate : ConditionEstimate,
+  matrix : Array[Array[Float]],
+  b : Array[Float],
+  inverse_approx : Array[Array[Float]],
+  box : IntervalVector?,
+  prefix : String,
+) -> CredibilityReport {
+  let message = "\{prefix} \{box_exclusion_claim}"
+  report_build(
+    NotVerifiableFromResidual,
+    residual_norm,
+    relative_residual,
+    estimate,
+    Option::None,
+    message,
+    VerificationMethod::IntervalNewton,
+    Option::None,
+    Option::None,
+    Option::None,
+    Option::None,
+    Option::None,
+    Some(box_exclusion_advice(matrix, b, inverse_approx, box)),
+  )
 }
 
 ///|
@@ -990,22 +1061,23 @@ fn attach_certificate(
 ///    finite endpoint certificate
 ///    `max_j max(|x_hat_j - lower_j|, |x_hat_j - upper_j|) <= threshold`.
 ///    This bounds `||x - x_hat||_inf` for every `x` in the certified box.
-///    `ProvenContradiction` yields `Rejected`, with a replayable contradiction
-///    certificate when the fixed naive image is also disjoint; otherwise the
-///    report keeps `certificate == None` and names the unreplayable path.
+///    `ProvenContradiction` is box-level advice only: it proves that the
+///    caller-supplied box has no solution, not that the candidate is bad. It
+///    never yields a candidate-level `Rejected` verdict.
 ///    Every other enclosure result proceeds to step 2.
 /// 2. With `R = inverse_approx` (or a diagonal Jacobi approximation when R is
-///    omitted), compute the strict Neumann bound `kappa_upper`. A strict
-///    relative-error lower bound above `threshold` yields `Rejected`; a strict
-///    upper bound at most `threshold` yields `NoContradictionFound`; otherwise
-///    the result is `NotVerifiableFromResidual`.
+///    omitted), compute the strict Neumann bound `kappa_upper`. Until the κ
+///    chain is itself replayable, both its lower and upper conclusions are
+///    advice: the report remains `NotVerifiableFromResidual`.
 /// 3. When `initial_box` was omitted and the Neumann path above remains
 ///    `NotVerifiableFromResidual`, run self-inflation from `x_hat` alone:
 ///    start with `X0 = x_hat +/- delta0` and expand around `mid(X)` until
 ///    `K(X) subset int(X)`, a radius limit, or the iteration budget. A bounded
 ///    result still must pass the same candidate endpoint certificate before it
 ///    can be accepted. This path cannot bypass the step-0 veto and never adds a
-///    new rejection rule.
+///    new rejection rule. The default decision chain is fixed to the naive
+///    replay plus the interval residual; the affine backend is advisory until
+///    its frozen B5 counterexample is fixed.
 ///
 /// The lower and upper error bounds are distinct. A single one-sided scalar
 /// cannot both certify acceptance and reject without losing soundness.
@@ -1037,10 +1109,16 @@ pub fn verify_solution_with_credibility(
     Some(value) => if value > 0 { value } else { 20 }
     Option::None => 20
   }
-  let backend = match krawczyk_backend {
+  // `krawczyk_backend` is retained for source compatibility and audit calls.
+  // Terminal judgments are fixed to the naive replay plus interval residual;
+  // affine is advisory and must not re-enter the decision chain before B5 is
+  // fixed.
+  let requested_backend = match krawczyk_backend {
     Some(value) => value
     Option::None => default_krawczyk_backend
   }
+  let _ = requested_backend
+  let backend = KrawczykBackend::Naive
   match verify_solution_with_diagnostic(matrix, b, x) {
     Err(diagnostic) => {
       let estimate = estimate_condition_number(matrix)
@@ -1186,28 +1264,17 @@ pub fn verify_solution_with_credibility(
                 )
               }
             }
-            ProvenContradiction => {
-              let rejection = CredibilityReport::new(
-                Rejected,
+            ProvenContradiction =>
+              box_exclusion_report(
                 report.residual_norm,
                 report.relative_error,
                 estimate,
-                Option::None,
-                "区间 Newton 在给定初始框内发现 X ∩ K(X) = ∅，证明该框内无解。",
-                VerificationMethod::IntervalNewton,
-                Option::None,
-                Option::None,
+                matrix,
+                b,
+                approximate_inverse,
+                newton.proof_box,
+                "区间 Newton 在给定初始框内发现 X ∩ K(X) = ∅。该结论仅说明盒内无解，不构成对候选的判定。",
               )
-              attach_certificate(
-                rejection,
-                issue_contradiction_certificate(
-                  matrix,
-                  b,
-                  approximate_inverse,
-                  newton.proof_box,
-                ),
-              )
-            }
             NotVerifiable =>
               strict_kappa_report(
                 matrix,
@@ -1285,28 +1352,17 @@ pub fn verify_solution_with_credibility(
                 inflation_fallback_report(strict_report, inflation)
               }
             }
-            ProvenContradiction => {
-              let rejection = CredibilityReport::new(
-                Rejected,
+            ProvenContradiction =>
+              box_exclusion_report(
                 report.residual_norm,
                 report.relative_error,
                 estimate,
-                Option::None,
-                "自认证膨胀在盒内发现 X ∩ K(X) = ∅，证明该框内无解。",
-                VerificationMethod::IntervalNewton,
-                Option::None,
-                Option::None,
+                matrix,
+                b,
+                approximate_inverse,
+                inflation.proof_box,
+                "自认证膨胀在盒内发现 X ∩ K(X) = ∅。该结论仅说明盒内无解，不构成对候选的判定。",
               )
-              attach_certificate(
-                rejection,
-                issue_contradiction_certificate(
-                  matrix,
-                  b,
-                  approximate_inverse,
-                  inflation.proof_box,
-                ),
-              )
-            }
             NotVerifiable => inflation_fallback_report(strict_report, inflation)
           }
         }
