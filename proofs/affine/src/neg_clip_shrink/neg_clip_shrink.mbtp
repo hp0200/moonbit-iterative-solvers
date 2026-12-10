@@ -1,0 +1,11 @@
+lemma inward_clip_drops_upper_endpoint(
+  lower : Int32,
+  upper : Int32,
+  x : Int32,
+) where {
+  proof_require: lower <= x,
+  proof_require: x <= upper,
+  proof_require: lower < upper,
+  proof_ensure: x <= upper - 1,
+} {
+}
