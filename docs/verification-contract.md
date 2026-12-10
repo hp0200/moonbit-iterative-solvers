@@ -202,6 +202,10 @@ r_(n+1) = next_up(next_up(r_n * (1 + eps_inf)) + delta0)
 ### P2 证明核算的边界约束
 
 下列约束只加强证书所依赖的运算核，不改判决三态、证书类型或 advice 降级路径。
+本节涉及的 `d̲`、`γ_n`、`fallback_active`、`raw_width_misses`、
+`unrounded_undercounts`、`advisory-only`、`naive sound hull` 以及
+“赋值级 / timeout 级”负对照术语，口径定义见 `docs/audit-report.md` 的
+“口径声明”节；本契约的语义不因该术语表而改变。
 
 - **区间核失败关闭**：`Interval` 只接受有限端点且 `lower <= upper` 的输入。NaN、正负
   无穷、空区间、形状错误和向外舍入溢出一律返回 `Err(InvalidInterval)`（除零返回
