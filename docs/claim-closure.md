@@ -1,0 +1,86 @@
+# 申报书第五节可重放底稿
+
+本仓库内没有申报书正文，因此本文件作为第五节的回填底稿：每一封驳回都按
+“驳回要点 → 机器事实 → 审计表行号 → PowerShell 复现命令与种子 → 剩余边界”排列。
+所有命令都在仓库根目录执行；所有数字都绑定 `docs/audit-report.md` 的机器生成行。
+
+## 驳回一：仿射不健全 / 可能漏报
+
+- **驳回要点（案卷转述）**：仿射包围存在反例，不能把“更紧”当成 sound；必须先解释
+  B5 旧命中（冻结夹具 `2026128713`），再谈是否启用。
+- **机器事实**：旧 clip 交集内缩已隔离，仿射只走 advisory-only；naive sound hull 只允许
+  放宽、不允许裁掉真值。共享符号、`Aᵏ` 连乘和随机结构语料合计 `10,500,000` 样本，
+  `0 命中`；`product 10,000,000/0`、`power 100,000/0`、`fallback_active=1779`，
+  `B5 frozen_outside=false`。旧命中夹具永久保留，当前实现已将其包围。
+- **审计表**：`docs/audit-report.md:121`（相关符号语料族）、
+  `docs/audit-report.md:127`（仿射 product/power 的 0 命中）、
+  `docs/audit-report.md:128`（`fallback_active=1779` 与 clip 退化）、
+  `docs/audit-report.md:132`（B5 `outside=false` 与永久夹具）。
+- **复现命令 / 种子**：product `2026120905`、power `2026121001`、B5 冻结夹具
+  `2026128713`。
+
+```powershell
+moon test src/verification/affine_adversarial_test.mbt --no-parallelize --filter "AA *"
+if ($LASTEXITCODE -ne 0) { throw "AA corpus failed" }
+moon test src/verification/rejection_regression_test.mbt --no-parallelize --filter "B5*"
+if ($LASTEXITCODE -ne 0) { throw "B5 regression failed" }
+```
+
+期望关键字：`AA product samples=10000000 hits=0`、`AA power samples=100000 hits=0`、
+`B5 frozen counterexample ... outside=false`、`B5 totals samples=10500000 hits=0`。
+两条命令都必须以 `$LASTEXITCODE == 0` 结束。
+- **剩余边界**：仿射仍是 advisory-only，不进入判决链；证明链永远 naive 重放。这里回答的是
+  “不漏报”，不是“仿射已经成为证明后端”。B5 旧命中只由冻结夹具与上述零命中语料解释，
+  旧 clip 不得恢复。
+
+## 驳回二：残差没有显式余量
+
+- **驳回要点（案卷转述）**：二次残差吸收没有可见的 `(1+ε)` 安全带，Float 求和可能低估；
+  只报 0 violations 不足以证明余量存在。
+- **机器事实**：残差上界链显式乘 `(1+ε)`，`ε` 由 `γ_n` 向上舍入推导，不是手调常数。
+  B6 给出 `B6 checked=145`、`undercounts=0`、`margin_violations=0`、`explicit=true`；
+  独立 WP-3 语料给出 `checked=1000`，并记录 `unrounded_undercounts=513`，证明直接转
+  Float 确实会低估、余量确实被使用。
+- **审计表**：`docs/audit-report.md:129`（`undercounts=0`、`margin_violations=0`、
+  `explicit_margin_cases=145`、`unrounded_undercounts=513`、`explicit=true`、
+  `independent_checked=1000`）。
+- **复现命令 / 种子**：B6 `2026120907`、WP-3 `2026121101`。
+
+```powershell
+moon test src/verification/rejection_regression_test.mbt --no-parallelize --filter "B6*"
+if ($LASTEXITCODE -ne 0) { throw "B6 residual margin failed" }
+moon test src/verification/affine_residual_margin_test.mbt --no-parallelize
+if ($LASTEXITCODE -ne 0) { throw "WP-3 residual corpus failed" }
+```
+
+期望关键字：`B6 checked=145`、`undercounts=0`、`margin_violations=0`、
+`explicit_margin_cases=145`、`ARM corpus checked=1000 unrounded_undercounts=513`。
+两条命令都必须以 `$LASTEXITCODE == 0` 结束。
+- **剩余边界**：显式余量覆盖生产 Float 残差吸收路径；形式化 proof 包只证明整数骨架，
+  不自动证明 IEEE-754 实现。`γ_n` 的向上舍入推导仍是生产侧证据，模型与实现的对应关系
+  留后续工作。
+
+## 驳回三：存在无证判决
+
+- **驳回要点（案卷转述）**：旧接口可以让盒矛盾、κ 诊断或窄盒间接产生终态，调用方无法
+  区分“已证明”与“只是没发现矛盾”。
+- **机器事实**：`judge` 的类型只有 `Proven(Proof)` 与 `NotVerifiable(advice)`；`Proof`
+  只有候选级 `RefutationCertificate` 与 `EnclosureCertificate`。480 例固定不变量语料给出
+  `unproven_terminal=0`、`misaligned_paths=0`、`cases=480`；恶意供盒 240 例误杀 0。
+  调用方盒矛盾降级为 `BoxExclusionWitness` 附注；κ 严格下界与严格上界保持
+  `certificate=None` 并点名路径，不再产生终态。
+- **审计表**：`docs/audit-report.md:117`（`unproven_terminal` 0/480）、
+  `docs/audit-report.md:118`（`misaligned_paths` 0/480）、
+  `docs/audit-report.md:119`（恶意供盒 240 例、误杀 0）。
+- **复现命令 / 种子**：judgment 480 例固定语料，无 RNG 种子。
+
+```powershell
+moon test src/verification/judgment_test.mbt --no-parallelize --filter "judge terminal*"
+if ($LASTEXITCODE -ne 0) { throw "judgment anchors failed" }
+```
+
+期望关键字：`judgment-invariants|cases=480|...|unproven_terminal=0|misaligned_paths=0`。
+命令必须以 `$LASTEXITCODE == 0` 结束。
+- **剩余边界**：κ 两类仍无证书（`certificate=None` + 路径点名），κ 链证书是将来的 TCB
+  扩张；`BoxExclusionWitness` 只是盒排除见证，不支撑对候选的拒绝。这里回答的是
+  “不存在无证终态”，不是“所有诊断路径都已证书化”。
