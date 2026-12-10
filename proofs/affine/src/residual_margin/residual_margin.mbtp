@@ -1,0 +1,21 @@
+lemma gamma_factor_covers_residual(
+  exact : Int32,
+  stored : Int32,
+  n : Int32,
+  u_num : Int32,
+  u_den : Int32,
+  factor_num : Int32,
+  factor_den : Int32,
+) where {
+  proof_require: 0 <= exact,
+  proof_require: exact <= stored,
+  proof_require: 0 <= n,
+  proof_require: 0 < u_num,
+  proof_require: 0 < u_den,
+  proof_require: factor_num == u_den,
+  proof_require: factor_den == u_den - n * u_num,
+  proof_require: 0 < factor_den,
+  proof_ensure: factor_den <= factor_num,
+  proof_ensure: exact * factor_den <= stored * factor_num,
+} {
+}
