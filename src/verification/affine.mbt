@@ -89,12 +89,41 @@ fn af_round_up_nonnegative(value : Float) -> Result[Float, IntervalError] {
 }
 
 ///|
+/// Float32 unit roundoff `u = 2^-24`. The significand has 24 bits, so one
+/// relative rounding step is bounded by `u`.
+let affine_float_unit_roundoff : Double = 1.0 / 16777216.0
+
+///|
 /// Explicit relative safety factor for a residual sum with `term_count`
-/// floating-point additions. RED scaffold: returns 1.0 until the IEEE-754
-/// gamma bound is implemented by WP-3.
+/// floating-point additions.
+///
+/// For `n` rounded additions the standard gamma bound is
+///
+/// ```text
+/// gamma_n = n*u / (1 - n*u),    u = 2^-24
+/// ```
+///
+/// The factor is `next_up(1 + gamma_n)`, so multiplying the accumulated
+/// residual by it can only widen the certificate. This is derived from the
+/// IEEE-754 rounding model and the summation length; it is not a tuned
+/// constant. The `n*u >= 0.5` guard fails closed to 2.0 rather than dividing by
+/// a near-zero denominator.
 pub fn affine_residual_safety_factor(term_count : Int32) -> Float {
-  let _ = term_count
-  1.0
+  if term_count <= 0 {
+    return 1.0
+  }
+  let n = Float::from_int(term_count).to_double()
+  let nu = n * affine_float_unit_roundoff
+  if nu >= 0.5 {
+    return 2.0
+  }
+  let gamma = nu / (1.0 - nu)
+  let rounded = next_up(Float::from_double(1.0 + gamma))
+  if af_is_finite(rounded) {
+    rounded
+  } else {
+    2.0
+  }
 }
 
 ///|
@@ -380,6 +409,15 @@ pub fn AffineForm::mul(
     Ok(value) => value
     Err(error) => return Err(error)
   }
+  let residual_terms = size + size * (size - 1) + 1
+  let residual_factor = affine_residual_safety_factor(residual_terms)
+  residual = match
+    af_round_up_nonnegative(
+      Float::from_double(residual.to_double() * residual_factor.to_double()),
+    ) {
+    Ok(value) => value
+    Err(error) => return Err(error)
+  }
   coeffs[new_symbol_start] = residual
   af_clip_mul_result(
     { center: rounded_center, coeffs, },
@@ -472,9 +510,17 @@ pub fn AffineForm::div(
   let center_gap = Double::abs(
     center.to_double() - center_value * inverse_center,
   )
-  let rounded_residual = match
+  let residual_sum = match
     af_round_up_nonnegative(
       Float::from_double(residual.to_double() + center_gap),
+    ) {
+    Ok(value) => value
+    Err(error) => return Err(error)
+  }
+  let residual_factor = affine_residual_safety_factor(size + 4)
+  let rounded_residual = match
+    af_round_up_nonnegative(
+      Float::from_double(residual_sum.to_double() * residual_factor.to_double()),
     ) {
     Ok(value) => value
     Err(error) => return Err(error)
