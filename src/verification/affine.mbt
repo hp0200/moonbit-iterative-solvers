@@ -249,11 +249,14 @@ pub fn AffineForm::concrete(
 /// naive interval product when operand signs are correlated. The earlier
 /// implementation intersected the two enclosures and then shrank the
 /// intersection inward. That loses a top sliver of an asymmetric intersection
-/// and is unsound (B5[r3-affine]). The safe fallback is not an intersection: if
-/// the affine result is already inside the naive product, keep it; otherwise
-/// return the naive product as a sound interval hull. The naive product is an
-/// independently proved superset, so the fallback can only widen.
-fn af_clip_mul_result(
+/// and is unsound (B5[r3-affine]). Clipping is therefore disabled.
+///
+/// This helper is a hull fallback, not a clip: if the affine result is already
+/// inside the naive product, keep it; otherwise return the naive product as a
+/// sound interval hull. The naive product is independently proved, so the
+/// fallback can only widen. Affine remains advisory-only and never enters the
+/// proof chain; the proof replay is always naive.
+fn af_sound_mul_hull(
   result : AffineForm,
   left : AffineForm,
   right : AffineForm,
@@ -419,7 +422,7 @@ pub fn AffineForm::mul(
     Err(error) => return Err(error)
   }
   coeffs[new_symbol_start] = residual
-  af_clip_mul_result(
+  af_sound_mul_hull(
     { center: rounded_center, coeffs, },
     self,
     other,
