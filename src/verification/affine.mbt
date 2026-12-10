@@ -208,10 +208,13 @@ pub fn AffineForm::concrete(
 
 ///|
 /// The centered Chebyshev product is sound but is not always a subset of the
-/// naive interval product when operand signs are correlated. Intersect the two
-/// sound enclosures whenever the affine result exceeds the naive bounds. The
-/// clipped result keeps the requested new symbol and one-ulp inward margins so
-/// that outward concretization remains inside the naive interval.
+/// naive interval product when operand signs are correlated. The earlier
+/// implementation intersected the two enclosures and then shrank the
+/// intersection inward. That loses a top sliver of an asymmetric intersection
+/// and is unsound (B5[r3-affine]). The safe fallback is not an intersection: if
+/// the affine result is already inside the naive product, keep it; otherwise
+/// return the naive product as a sound interval hull. The naive product is an
+/// independently proved superset, so the fallback can only widen.
 fn af_clip_mul_result(
   result : AffineForm,
   left : AffineForm,
@@ -238,39 +241,42 @@ fn af_clip_mul_result(
     affine_interval.upper <= naive.upper {
     return Ok(result)
   }
-  let lower = Float::max(affine_interval.lower, naive.lower)
-  let upper = Float::min(affine_interval.upper, naive.upper)
-  let inner_lower = next_up(lower)
-  let inner_upper = next_down(upper)
-  if inner_lower > inner_upper {
+  if !naive.is_valid() {
     return Err(InvalidInterval)
   }
-  let center = Float::from_double(
-    (inner_lower.to_double() + inner_upper.to_double()) * 0.5,
+  let lower = naive.lower
+  let upper = naive.upper
+  let midpoint = Float::from_double(
+    (lower.to_double() + upper.to_double()) * 0.5,
   )
-  if !af_is_finite(center) || center < inner_lower || center > inner_upper {
+  if !af_is_finite(midpoint) {
+    return Err(InvalidInterval)
+  }
+  let center = if midpoint < lower {
+    lower
+  } else if midpoint > upper {
+    upper
+  } else {
+    midpoint
+  }
+  let left_gap = center - lower
+  let right_gap = upper - center
+  let radius = next_up(Float::max(left_gap, right_gap))
+  if !af_is_finite(radius) || radius < left_gap || radius < right_gap {
     return Err(InvalidInterval)
   }
   let coeffs : Array[Float] = Array::make(new_symbol_start + 1, 0.0)
-  let mut radius = Float::from_double(
-    (inner_upper.to_double() - inner_lower.to_double()) * 0.5,
-  )
-  if !af_is_finite(radius) || radius < 0.0 {
-    return Err(InvalidInterval)
+  coeffs[new_symbol_start] = radius
+  let fallback = { center, coeffs, }
+  let fallback_interval = match fallback.concrete() {
+    Ok(value) => value
+    Err(error) => return Err(error)
   }
-  for attempt = 0; attempt < 8; attempt = attempt + 1 {
-    coeffs[new_symbol_start] = radius
-    let clipped = { center, coeffs, }
-    let interval = match clipped.concrete() {
-      Ok(value) => value
-      Err(error) => return Err(error)
-    }
-    if interval.lower >= naive.lower && interval.upper <= naive.upper {
-      return Ok(clipped)
-    }
-    radius = if radius > 0.0 { next_down(radius) } else { 0.0 }
+  if fallback_interval.lower <= lower && fallback_interval.upper >= upper {
+    Ok(fallback)
+  } else {
+    Ok(result)
   }
-  Err(InvalidInterval)
 }
 
 ///|
@@ -295,9 +301,9 @@ fn af_clip_mul_result(
 /// The new symbol index must not overwrite an existing aligned coefficient.
 ///
 /// Inductive invariant: if each input interval contains its true value, then
-/// `concrete()` of the returned form contains the true product. The optional
-/// clipping step intersects only with the naive interval product, which is an
-/// already-proven superset; intersection with a non-superset is forbidden.
+/// `concrete()` of the returned form contains the true product. When the affine
+/// result is wider than the naive product, the fallback uses the naive product
+/// as a sound interval hull; intersection with a non-superset is forbidden.
 pub fn AffineForm::mul(
   self : AffineForm,
   other : AffineForm,
