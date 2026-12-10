@@ -845,11 +845,14 @@ test "failure mode verdict gate corpus" {
   assert_eq(summary.band2_backend_forgery_pass, 0)
   assert_eq(summary.band2_inflation_forgery_pass, 0)
   assert_eq(summary.band3_total, 70)
-  assert_eq(summary.band3_rejected, 66)
-  assert_eq(summary.band3_accepted, 4)
-  assert_eq(summary.band3_notver, 0)
-  assert_eq(summary.band3_ledger.length(), 4)
+  // κ lower-bound rejections are now advice-only, so the middle band has no
+  // terminal rejection from that path. Inflation accepts the cases it can
+  // prove and leaves the rest NotVerifiable.
+  assert_eq(summary.band3_rejected, 0)
+  assert_eq(summary.band3_accepted, 50)
+  assert_eq(summary.band3_notver, 20)
+  assert_eq(summary.band3_ledger.length(), 50)
   assert_eq(summary.band3_ledger_violations, 0)
-  assert_eq(middle_transpose, 2)
-  assert_eq(middle_quantization, 2)
+  assert_eq(middle_transpose, 10)
+  assert_eq(middle_quantization, 10)
 }
