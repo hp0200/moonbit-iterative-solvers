@@ -1,0 +1,7 @@
+lemma factor_below_one_cannot_cover_residual(
+  exact : Int32,
+) where {
+  proof_require: 0 < exact,
+  proof_ensure: exact * 2 <= exact,
+} {
+}
