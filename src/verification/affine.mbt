@@ -89,6 +89,15 @@ fn af_round_up_nonnegative(value : Float) -> Result[Float, IntervalError] {
 }
 
 ///|
+/// Explicit relative safety factor for a residual sum with `term_count`
+/// floating-point additions. RED scaffold: returns 1.0 until the IEEE-754
+/// gamma bound is implemented by WP-3.
+pub fn affine_residual_safety_factor(term_count : Int32) -> Float {
+  let _ = term_count
+  1.0
+}
+
+///|
 fn af_sum_abs_upper(
   form : AffineForm,
   size : Int32,
