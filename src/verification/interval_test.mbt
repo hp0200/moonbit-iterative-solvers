@@ -47,6 +47,107 @@ fn interval_float_array_result_is_invalid(
 }
 
 ///|
+priv struct IbBoundarySummary {
+  checked : Int32
+  violations : Int32
+}
+
+///|
+fn ib_run_boundary_probe() -> IbBoundarySummary {
+  let nan = Float::reinterpret_from_int(0x7FC00000)
+  let positive_infinity = Float::reinterpret_from_int(0x7F800000)
+  let negative_infinity = Float::reinterpret_from_int(0xFF800000)
+  let maximum = Float::reinterpret_from_int(0x7F7FFFFF)
+  let minimum_subnormal = Float::reinterpret_from_int(0x00000001)
+  let mut checked : Int32 = 0
+  let mut violations : Int32 = 0
+  let valid = @verification.Interval::new(1.0, 2.0)
+  let invalid_values : Array[Float] = [
+    nan, positive_infinity, negative_infinity,
+  ]
+  for value in invalid_values {
+    let malformed = @verification.Interval::new(value, value)
+    checked = checked + 1
+    if malformed.is_valid() {
+      violations = violations + 1
+    }
+    checked = checked + 1
+    if !interval_result_is_invalid(valid.add(malformed)) {
+      violations = violations + 1
+    }
+    checked = checked + 1
+    if !interval_result_is_invalid(valid.sub(malformed)) {
+      violations = violations + 1
+    }
+    checked = checked + 1
+    if !interval_result_is_invalid(valid.mul(malformed)) {
+      violations = violations + 1
+    }
+    checked = checked + 1
+    if !interval_result_is_invalid(valid.div(malformed)) {
+      violations = violations + 1
+    }
+  }
+  let empty = @verification.Interval::new(2.0, 1.0)
+  checked = checked + 1
+  if empty.is_valid() || !interval_result_is_invalid(valid.add(empty)) {
+    violations = violations + 1
+  }
+  let positive_zero = @verification.Interval::new(0.0, 0.0)
+  let negative_zero = @verification.Interval::new(-0.0, -0.0)
+  let zero_sum = match positive_zero.add(negative_zero) {
+    Ok(value) => value
+    Err(_) => @verification.Interval::new(nan, nan)
+  }
+  checked = checked + 1
+  if !interval_contains(zero_sum, 0.0) {
+    violations = violations + 1
+  }
+  let tiny = @verification.Interval::new(minimum_subnormal, minimum_subnormal)
+  let tiny_product = match tiny.mul(@verification.Interval::new(1.0, 1.0)) {
+    Ok(value) => value
+    Err(_) => @verification.Interval::new(nan, nan)
+  }
+  checked = checked + 1
+  if !interval_contains(tiny_product, minimum_subnormal) {
+    violations = violations + 1
+  }
+  let huge = @verification.Interval::new(maximum, maximum)
+  checked = checked + 1
+  if !interval_result_is_invalid(huge.add(huge)) {
+    violations = violations + 1
+  }
+  checked = checked + 1
+  if !interval_result_is_invalid(huge.mul(huge)) {
+    violations = violations + 1
+  }
+  let malformed_matrix : Array[Array[@verification.Interval]] = [
+    [@verification.Interval::new(nan, nan)],
+  ]
+  checked = checked + 1
+  if !interval_vector_result_is_invalid(
+    @verification.interval_matvec(
+      malformed_matrix,
+      @verification.IntervalVector::new([@verification.Interval::new(1.0, 1.0)]),
+    ),
+  ) {
+    violations = violations + 1
+  }
+  let extreme = @verification.IntervalVector::new([
+    @verification.Interval::new(-maximum, maximum),
+  ])
+  checked = checked + 1
+  if !interval_float_result_is_invalid(extreme.norm_inf()) {
+    violations = violations + 1
+  }
+  checked = checked + 1
+  if !interval_float_array_result_is_invalid(extreme.radius()) {
+    violations = violations + 1
+  }
+  { checked, violations, }
+}
+
+///|
 test "interval add and sub round outward" {
   let left = @verification.Interval::new(0.1, 0.2)
   let right = @verification.Interval::new(0.2, 0.3)
@@ -259,4 +360,14 @@ test "interval vector diagnostics reject invalid components and radius overflow"
   // that as a successful finite result; it fails closed like arithmetic.
   assert_true(interval_float_result_is_invalid(extreme.norm_inf()))
   assert_true(interval_float_array_result_is_invalid(extreme.radius()))
+}
+
+///|
+test "interval boundary probe summary stays clean" {
+  let summary = ib_run_boundary_probe()
+  println(
+    "IB boundary checked=\{summary.checked} violations=\{summary.violations}",
+  )
+  assert_true(summary.checked >= 20)
+  assert_eq(summary.violations, 0)
 }
