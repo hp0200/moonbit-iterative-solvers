@@ -431,8 +431,8 @@ fn audit_master_result() -> AuditMasterResult {
     },
   ]
   let negative_controls : Array[String] = [
-    "bad_radius'vc", "bad_add_radius'vc", "bad_add_box'vc", "bad_mul_box'vc",
-    "bad_hull_radius'vc", "bad_residual_margin'vc", "bad_clip_shrink'vc",
+    "bad_radius'vc", "bad_add_radius'vc", "bad_add_box'vc", "bad_mul_box'vc", "bad_hull_radius'vc",
+    "bad_residual_margin'vc", "bad_clip_shrink'vc",
   ]
   let lim_shared_2sym_goals : Array[String] = [
     "mul_shared_2sym'vc#1", "mul_shared_2sym'vc#2",
