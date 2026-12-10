@@ -2,7 +2,7 @@
 
 - Generator: `src/verification/audit_master_test.mbt`
 - Capture command: `moon test src/verification/audit_master_test.mbt --no-parallelize`
-- Audit generator commit: `88ac68e`
+- Audit generator commit: `b27b9e5`
 - Date: 2026-12-10
 
 Every number below is emitted by the test's runtime corpus counters. The block is
@@ -36,19 +36,27 @@ per-case counts is `32`. Both are printed without adjustment.
 | 伪造审计 | 接受证书字段/端点/阈值/候选篡改 | 500 例；放行 0 | certificate_test.mbt |
 | 伪造审计 | 后端标签 + 膨胀元数据篡改 | 140 例；放行 0 | failure_mode_test.mbt |
 | 伪造审计 | 矛盾证书盒/K/逆矩阵篡改 | 120 例；放行 0 | contradiction_certificate_test.mbt |
+| 仿射有效性 | 共享符号乘积 + 幂连乘反例搜索 | product 10000000/0；power 100000/0；fallback_active 795+984；frozen_outside=false | affine_adversarial_test.mbt / rejection_regression_test.mbt |
+| clip | 交集内缩已禁用，回退为 naive sound hull | safe_hull_fallback=true；fallback_active=1779；Z3 hull_safe 见形式化节；负对照 7 条 timeout 级 | affine.mbt / proofs/affine/src/hull_safe |
+| 残差余量 | B6 undercounts / (1+epsilon) 已落地 | checked=145；undercounts=0；margin_violations=0；explicit_margin_cases=145；explicit=true | rejection_regression_test.mbt / affine_residual_margin_test.mbt |
+| 负对照 | 反例级赋值给出 | 4/4 | negative_controls_test.mbt |
+| 区间核边界 | 负/零/inf/nan/溢出 穷举 | checked=23；violations=0 | interval_test.mbt / affine_test.mbt |
+| 仿射 advisory | 链式宽度回退 | raw_width_misses=6/200；max_relative_excess=4.382689724109682e-7；median_ratio=0.7103449858466834 | affine_chain_test.mbt |
 | 形式化 | radius | 8 goals proved | proofs/affine/src/radius |
 | 形式化 | add_abs | 1 goals proved | proofs/affine/src/add_abs |
 | 形式化 | add_box | 2 goals proved | proofs/affine/src/add_box |
 | 形式化 | mul_abs | 2 goals proved | proofs/affine/src/mul_abs |
 | 形式化 | mul_box | 2 goals proved | proofs/affine/src/mul_box |
 | 形式化 | mul_direct_2sym | 2 goals proved | proofs/affine/src/mul_direct_2sym |
-| 形式化 | 合计 | 17 goals proved | proofs/affine |
-| 形式化 | 负对照 | 4 条 cannot prove（timeout 级） | proofs/affine/src/neg_* |
+| 形式化 | hull_safe | 2 goals proved | proofs/affine/src/hull_safe |
+| 形式化 | residual_margin | 2 goals proved | proofs/affine/src/residual_margin |
+| 形式化 | 合计 | 21 goals proved | proofs/affine |
+| 形式化 | 负对照 | 7 条 cannot prove（timeout 级） | proofs/affine/src/neg_* |
 | 形式化 | lim_shared_2sym 归档 | 0/2 proved（timeout 级）；1 符号收缩重试 2/2 proved | proofs/affine/src/lim_shared_* |
 | 成本 | 近真档膨胀次数（平均 / 中位） | 34.37143 / 32 | failure_mode_test.mbt |
 | 松紧 | 近真档 bound/true 中位数 | 1.0034926 | failure_mode_test.mbt |
-| 松紧 | 链式仿射/朴素宽度比中位数 | 0.6578946566686602 | affine_chain_test.mbt |
-| 松紧 | 见证语料仿射/朴素宽度比中位数 | 0.9999964665788648 | affine_krawczyk_test.mbt |
+| 松紧 | 链式仿射/朴素宽度比中位数 | 0.7103449858466834 | affine_chain_test.mbt |
+| 松紧 | 见证语料仿射/朴素宽度比中位数 | 0.999996643360193 | affine_krawczyk_test.mbt |
 
 | 中间档接受台账 | 模式 | seed | true_error | certified_upper | threshold |
 | --- | --- | ---: | ---: | ---: | ---: |
