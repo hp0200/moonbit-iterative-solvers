@@ -8,12 +8,22 @@ pub(all) enum IntervalError {
 
 ///|
 /// Closed floating-point interval `[lower, upper]`.
+///
+/// Valid intervals have finite endpoints and `lower <= upper`. NaN, either
+/// infinity, or an inverted pair is an invalid interval. Interval operations do
+/// not propagate such values: they return `Err(InvalidInterval)` before any
+/// arithmetic. A finite operation whose outward rounding cannot be represented
+/// (overflow to infinity) also returns `Err(InvalidInterval)`. There is no path
+/// that silently turns NaN into zero.
 pub struct Interval {
   lower : Float
   upper : Float
 }
 
 ///|
+/// Construct an unchecked interval. This is a plain pair constructor; call
+/// `is_valid()` when the provenance is not already known. Every arithmetic
+/// entry point performs the validity check itself.
 pub fn Interval::new(lower : Float, upper : Float) -> Interval {
   { lower, upper, }
 }
@@ -77,7 +87,8 @@ fn rounded_interval(
 }
 
 ///|
-/// Return whether this interval is finite and non-empty.
+/// Return whether this interval is finite and non-empty. Invalid intervals are
+/// rejected by all arithmetic entry points; they are never treated as `[0,0]`.
 pub fn Interval::is_valid(self : Interval) -> Bool {
   is_finite_float(self.lower) &&
   is_finite_float(self.upper) &&
@@ -85,7 +96,8 @@ pub fn Interval::is_valid(self : Interval) -> Bool {
 }
 
 ///|
-/// Add two intervals with outward rounding.
+/// Add two intervals with outward rounding. Invalid inputs and unrepresentable
+/// outward bounds return `Err(InvalidInterval)`.
 pub fn Interval::add(
   self : Interval,
   other : Interval,
@@ -97,7 +109,8 @@ pub fn Interval::add(
 }
 
 ///|
-/// Subtract two intervals with outward rounding.
+/// Subtract two intervals with outward rounding. Invalid inputs and
+/// unrepresentable outward bounds return `Err(InvalidInterval)`.
 pub fn Interval::sub(
   self : Interval,
   other : Interval,
@@ -109,7 +122,8 @@ pub fn Interval::sub(
 }
 
 ///|
-/// Multiply two intervals with outward rounding.
+/// Multiply two intervals with outward rounding. Invalid inputs and
+/// unrepresentable outward bounds return `Err(InvalidInterval)`.
 pub fn Interval::mul(
   self : Interval,
   other : Interval,
@@ -129,7 +143,9 @@ pub fn Interval::mul(
 ///|
 /// Divide two intervals with outward rounding.
 ///
-/// The divisor must not contain zero.
+/// The divisor must not contain zero. Invalid inputs and unrepresentable
+/// outward bounds return `Err(InvalidInterval)`; a divisor containing zero
+/// returns `Err(DivisionByZero)`.
 pub fn Interval::div(
   self : Interval,
   other : Interval,
@@ -193,6 +209,8 @@ pub fn IntervalVector::length(self : IntervalVector) -> Int32 {
 
 ///|
 /// Multiply an interval matrix by an interval vector with outward rounding.
+/// Shape mismatches, empty/inverted/non-finite intervals, and overflow all
+/// return an error. No partially computed vector is returned.
 pub fn interval_matvec(
   matrix : Array[Array[Interval]],
   vector : IntervalVector,
@@ -242,7 +260,9 @@ pub fn interval_matvec(
 
 ///|
 /// Maximum component interval radius, rounded upward. An empty vector has norm
-/// zero.
+/// zero. Invalid components and an outward radius that overflows to infinity
+/// return `Err(InvalidInterval)`; this diagnostic never reports a successful
+/// infinite norm.
 pub fn IntervalVector::norm_inf(
   self : IntervalVector,
 ) -> Result[Float, IntervalError] {
@@ -252,6 +272,9 @@ pub fn IntervalVector::norm_inf(
       return Err(InvalidInterval)
     }
     let radius = value.radius_upper()
+    if !is_finite_float(radius) {
+      return Err(InvalidInterval)
+    }
     if radius > result {
       result = radius
     }
@@ -275,7 +298,8 @@ pub fn IntervalVector::midpoint(
 }
 
 ///|
-/// Component radii, each rounded upward.
+/// Component radii, each rounded upward. Invalid components and radii that
+/// overflow to infinity return `Err(InvalidInterval)`.
 pub fn IntervalVector::radius(
   self : IntervalVector,
 ) -> Result[Array[Float], IntervalError] {
@@ -284,7 +308,11 @@ pub fn IntervalVector::radius(
     if !self.values[i].is_valid() {
       return Err(InvalidInterval)
     }
-    result[i] = self.values[i].radius_upper()
+    let radius = self.values[i].radius_upper()
+    if !is_finite_float(radius) {
+      return Err(InvalidInterval)
+    }
+    result[i] = radius
   }
   Ok(result)
 }
