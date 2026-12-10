@@ -342,6 +342,7 @@ test "certificate coverage audit" {
   let mut reject_kappa_missing : Int32 = 0
   let mut reject_kappa_noted : Int32 = 0
   let mut reject_kappa_named : Int32 = 0
+  let mut reject_kappa_advised : Int32 = 0
   for case_index = 0; case_index < 30; case_index = case_index + 1 {
     let matrix : Array[Array[Float]] = [[1.0, 0.0], [0.0, 1.0e-4]]
     let inverse : Array[Array[Float]] = [[1.0, 0.0], [0.0, 1.0e4]]
@@ -350,11 +351,16 @@ test "certificate coverage audit" {
       0.01 + 0.002 * Float::from_int(case_index),
       1.0e-4,
     ]
+    let initial_box = @verification.IntervalVector::new([
+      @verification.Interval::new(2.0, 4.0),
+      @verification.Interval::new(2.0, 4.0),
+    ])
     let report = @verification.verify_solution_with_credibility(
       matrix,
       rhs,
       candidate,
       inverse_approx=inverse,
+      initial_box~,
       tolerance=0.2,
     )
     if report.verdict.is_rejected() {
@@ -370,6 +376,14 @@ test "certificate coverage audit" {
           reject_kappa_named = reject_kappa_named + 1
         }
       }
+    } else if report.verdict.is_not_verifiable() {
+      match report.advice {
+        Some(value) =>
+          if value.message.contains("κ 链证书尚未实现") {
+            reject_kappa_advised = reject_kappa_advised + 1
+          }
+        None => ()
+      }
     }
   }
 
@@ -378,6 +392,7 @@ test "certificate coverage audit" {
   let mut reject_newton_missing : Int32 = 0
   let mut reject_newton_noted : Int32 = 0
   let mut reject_newton_named : Int32 = 0
+  let mut reject_newton_advised : Int32 = 0
   for _case_index = 0; _case_index < 30; _case_index = _case_index + 1 {
     let matrix : Array[Array[Float]] = [[1.0e-6, 0.0], [0.0, 1.0]]
     let inverse : Array[Array[Float]] = [[1.0e6, 0.0], [0.0, 1.0]]
@@ -408,6 +423,15 @@ test "certificate coverage audit" {
           reject_newton_named = reject_newton_named + 1
         }
       }
+    } else if report.verdict.is_not_verifiable() {
+      match report.advice {
+        Some(value) =>
+          match value.box_exclusion {
+            Some(_) => reject_newton_advised = reject_newton_advised + 1
+            None => ()
+          }
+        None => ()
+      }
     }
   }
 
@@ -418,7 +442,7 @@ test "certificate coverage audit" {
     "coverage|accept|inflation|terminal=\{accept_inflation_total.to_string()}|certified=\{accept_inflation_cert.to_string()}|missing=\{accept_inflation_missing.to_string()}|noted=\{accept_inflation_noted.to_string()}",
   )
   println(
-    "coverage|accept|kappa-unreplayable|terminal=\{accept_kappa_total.to_string()}|certified=\{accept_kappa_cert.to_string()}|missing=\{accept_kappa_missing.to_string()}|noted=\{accept_kappa_noted.to_string()}",
+    "coverage|accept|kappa-requested-final-enclosure|terminal=\{accept_kappa_total.to_string()}|certified=\{accept_kappa_cert.to_string()}|missing=\{accept_kappa_missing.to_string()}|noted=\{accept_kappa_noted.to_string()}",
   )
   println(
     "coverage|accept|cross-backend|terminal=\{accept_cross_total.to_string()}|certified=\{accept_cross_cert.to_string()}|missing=\{accept_cross_missing.to_string()}|noted=\{accept_cross_noted.to_string()}",
@@ -430,10 +454,10 @@ test "certificate coverage audit" {
     "coverage|reject|lower-bound|terminal=\{reject_lower_total.to_string()}|certified=\{reject_lower_cert.to_string()}|missing=\{(reject_lower_total - reject_lower_cert).to_string()}|noted=0",
   )
   println(
-    "coverage|reject|kappa-unreplayable|terminal=\{reject_kappa_total.to_string()}|certified=\{reject_kappa_cert.to_string()}|missing=\{reject_kappa_missing.to_string()}|noted=\{reject_kappa_noted.to_string()}|named=\{reject_kappa_named.to_string()}",
+    "coverage|reject|kappa-advisory-only|terminal=\{reject_kappa_total.to_string()}|certified=\{reject_kappa_cert.to_string()}|missing=\{reject_kappa_missing.to_string()}|noted=\{reject_kappa_noted.to_string()}|named=\{reject_kappa_named.to_string()}|advised=\{reject_kappa_advised.to_string()}",
   )
   println(
-    "coverage|reject|newton-contradiction|terminal=\{reject_newton_total.to_string()}|certified=\{reject_newton_cert.to_string()}|missing=\{reject_newton_missing.to_string()}|noted=\{reject_newton_noted.to_string()}|named=\{reject_newton_named.to_string()}",
+    "coverage|reject|newton-box-advice|terminal=\{reject_newton_total.to_string()}|certified=\{reject_newton_cert.to_string()}|missing=\{reject_newton_missing.to_string()}|noted=\{reject_newton_noted.to_string()}|named=\{reject_newton_named.to_string()}|advised=\{reject_newton_advised.to_string()}",
   )
   let accept_missing = accept_newton_missing +
     accept_inflation_missing +
@@ -452,9 +476,12 @@ test "certificate coverage audit" {
   )
   assert_eq(accept_missing, accept_noted)
   assert_eq(reject_missing, reject_noted)
-  assert_eq(reject_kappa_missing, 30)
-  assert_eq(reject_kappa_named, reject_kappa_missing)
-  assert_eq(reject_newton_cert, 30)
+  assert_eq(reject_kappa_total, 0)
+  assert_eq(reject_kappa_missing, 0)
+  assert_eq(reject_kappa_named, 0)
+  assert_eq(reject_kappa_advised, 30)
+  assert_eq(reject_newton_cert, 0)
   assert_eq(reject_newton_missing, 0)
   assert_eq(reject_newton_named, 0)
+  assert_eq(reject_newton_advised, 30)
 }
