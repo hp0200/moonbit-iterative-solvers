@@ -6,12 +6,10 @@
 // state. The six cases below are intentionally named with their review round.
 
 ///|
-// B3/B4/B5 are expected-red until the verdict layer stops treating a
-// contradiction inside a caller-supplied box as a candidate-level certificate
-// and until the frozen affine enclosure miss is repaired. The desired
-// assertions stay in the test bodies; flipping this gate to `true` restores
-// them without changing the evidence collection around them.
-let rr_enable_expected_red_assertions : Bool = false
+// B3/B4 are now must-pass: terminal judgments require a candidate proof, so a
+// caller-box contradiction is advice only. B5 remains a live affine-core defect
+// outside the decision chain; only its zero-hit assertion stays quarantined.
+let rr_enable_b5_expected_red_assertions : Bool = false
 
 ///|
 fn rr_hash(seed : Int32, index : Int32, salt : Int32) -> Int32 {
@@ -288,9 +286,7 @@ test "B3[r3-kill] box contradiction cannot reject a near-solution candidate" {
     )
   }
   assert_true(true_error <= 1.0e-6)
-  if rr_enable_expected_red_assertions {
-    assert_false(report.verdict.is_rejected())
-  }
+  assert_false(report.verdict.is_rejected())
 }
 
 ///|
@@ -349,9 +345,7 @@ test "B4[r3-cert] no candidate-under-threshold rejection certificate" {
   println(
     "B4[r3-cert] verdict=\{report.verdict.label()} true_error=\{true_error.to_string()} threshold=0.000001 certificate_kind=\{certificate_kind} certificate_verified=\{verified_certificate} candidate_refutation_available=\{candidate_refutation is Some(_)} misaligned_paths=\{misaligned_count}",
   )
-  if rr_enable_expected_red_assertions {
-    assert_eq(misaligned_count, 0)
-  }
+  assert_eq(misaligned_count, 0)
 }
 
 ///|
@@ -871,7 +865,7 @@ test "B5[r3-affine] affine enclosure search records the frozen counterexample" {
   assert_true(clip.clip_detected > 0)
   assert_eq(total_errors, 0)
   assert_true(frozen_hit)
-  if rr_enable_expected_red_assertions {
+  if rr_enable_b5_expected_red_assertions {
     assert_eq(total_hits, 0)
     assert_false(frozen_hit)
   }
