@@ -580,7 +580,7 @@ fn fm_run_corpus(gate : FmGate, label : String) -> FmSummary {
           if band.is_obvious() {
             let verified = match report.certificate {
               Option::Some(
-                @verification.CredibilityCertificate::Refutation(value),
+                @verification.CredibilityCertificate::Refutation(value)
               ) =>
                 @verification.verify_certificate(
                   @verification.CredibilityCertificate::Refutation(value),
@@ -613,7 +613,7 @@ fn fm_run_corpus(gate : FmGate, label : String) -> FmSummary {
           }
           match report.certificate {
             Option::Some(
-              @verification.CredibilityCertificate::Acceptance(value),
+              @verification.CredibilityCertificate::Acceptance(value)
             ) => {
               let roundtrip = @verification.verify_certificate(
                 @verification.CredibilityCertificate::Acceptance(value),

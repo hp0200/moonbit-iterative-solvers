@@ -1,0 +1,35 @@
+[1mdiff --git a/src/diagnostics/diagnostic.mbt b/src/diagnostics/diagnostic.mbt[m
+[1mindex 3637be6..7015f5f 100644[m
+[1m--- a/src/diagnostics/diagnostic.mbt[m
+[1m+++ b/src/diagnostics/diagnostic.mbt[m
+[36m@@ -9,7 +9,7 @@[m [mpub(all) enum SolverDiagnostic {[m
+     error_code~ : String,[m
+     message~ : String,[m
+     agent_hint~ : String,[m
+[31m-    context~ : Map[String, String],[m
+[32m+[m[32m    context~ : Map[String, String][m
+   )[m
+ }[m
+ [m
+[1mdiff --git a/src/verification/failure_mode_test.mbt b/src/verification/failure_mode_test.mbt[m
+[1mindex 78b4751..f462677 100644[m
+[1m--- a/src/verification/failure_mode_test.mbt[m
+[1m+++ b/src/verification/failure_mode_test.mbt[m
+[36m@@ -580,7 +580,7 @@[m [mfn fm_run_corpus(gate : FmGate, label : String) -> FmSummary {[m
+           if band.is_obvious() {[m
+             let verified = match report.certificate {[m
+               Option::Some([m
+[31m-                @verification.CredibilityCertificate::Refutation(value),[m
+[32m+[m[32m                @verification.CredibilityCertificate::Refutation(value)[m
+               ) =>[m
+                 @verification.verify_certificate([m
+                   @verification.CredibilityCertificate::Refutation(value),[m
+[36m@@ -613,7 +613,7 @@[m [mfn fm_run_corpus(gate : FmGate, label : String) -> FmSummary {[m
+           }[m
+           match report.certificate {[m
+             Option::Some([m
+[31m-              @verification.CredibilityCertificate::Acceptance(value),[m
+[32m+[m[32m              @verification.CredibilityCertificate::Acceptance(value)[m
+             ) => {[m
+               let roundtrip = @verification.verify_certificate([m
+                 @verification.CredibilityCertificate::Acceptance(value),[m
