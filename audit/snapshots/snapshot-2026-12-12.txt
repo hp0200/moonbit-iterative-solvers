@@ -1,0 +1,135 @@
+failure-mode|audit|magnitude-drift|obvious|total=10|rejected=10|accepted=0|notver=0|refutation_cert=10|accept_cert=0|accept_missing=0|avg_inflation=n/a|bound_ratio_median=n/a
+failure-mode|audit|magnitude-drift|near|total=10|rejected=0|accepted=10|notver=0|refutation_cert=0|accept_cert=10|accept_missing=0|avg_inflation=31|bound_ratio_median=1.0065457
+failure-mode|audit|magnitude-drift|middle|total=10|rejected=0|accepted=0|notver=10|refutation_cert=0|accept_cert=0|accept_missing=0|avg_inflation=110|bound_ratio_median=n/a
+failure-mode|audit|sign-flip|obvious|total=10|rejected=10|accepted=0|notver=0|refutation_cert=10|accept_cert=0|accept_missing=0|avg_inflation=n/a|bound_ratio_median=n/a
+failure-mode|audit|sign-flip|near|total=10|rejected=0|accepted=10|notver=0|refutation_cert=0|accept_cert=10|accept_missing=0|avg_inflation=32|bound_ratio_median=1.0026307
+failure-mode|audit|sign-flip|middle|total=10|rejected=0|accepted=10|notver=0|refutation_cert=0|accept_cert=10|accept_missing=0|avg_inflation=111|bound_ratio_median=1.0000219
+failure-mode|audit|transpose-confusion|obvious|total=10|rejected=10|accepted=0|notver=0|refutation_cert=10|accept_cert=0|accept_missing=0|avg_inflation=n/a|bound_ratio_median=n/a
+failure-mode|audit|transpose-confusion|near|total=10|rejected=0|accepted=10|notver=0|refutation_cert=0|accept_cert=10|accept_missing=0|avg_inflation=30.8|bound_ratio_median=1.006942
+failure-mode|audit|transpose-confusion|middle|total=10|rejected=0|accepted=10|notver=0|refutation_cert=0|accept_cert=10|accept_missing=0|avg_inflation=88.4|bound_ratio_median=1.0001783
+failure-mode|audit|rhs-permutation|obvious|total=10|rejected=10|accepted=0|notver=0|refutation_cert=10|accept_cert=0|accept_missing=0|avg_inflation=n/a|bound_ratio_median=n/a
+failure-mode|audit|rhs-permutation|near|total=10|rejected=0|accepted=10|notver=0|refutation_cert=0|accept_cert=10|accept_missing=0|avg_inflation=27|bound_ratio_median=1.0091467
+failure-mode|audit|rhs-permutation|middle|total=10|rejected=0|accepted=0|notver=10|refutation_cert=0|accept_cert=0|accept_missing=0|avg_inflation=117|bound_ratio_median=n/a
+failure-mode|audit|significant-digit-truncation|obvious|total=10|rejected=10|accepted=0|notver=0|refutation_cert=10|accept_cert=0|accept_missing=0|avg_inflation=n/a|bound_ratio_median=n/a
+failure-mode|audit|significant-digit-truncation|near|total=10|rejected=0|accepted=10|notver=0|refutation_cert=0|accept_cert=10|accept_missing=0|avg_inflation=38|bound_ratio_median=1.003273
+failure-mode|audit|significant-digit-truncation|middle|total=10|rejected=0|accepted=10|notver=0|refutation_cert=0|accept_cert=10|accept_missing=0|avg_inflation=105|bound_ratio_median=1.0000334
+failure-mode|audit|fake-convergence|obvious|total=10|rejected=10|accepted=0|notver=0|refutation_cert=10|accept_cert=0|accept_missing=0|avg_inflation=n/a|bound_ratio_median=n/a
+failure-mode|audit|fake-convergence|near|total=10|rejected=0|accepted=10|notver=0|refutation_cert=0|accept_cert=10|accept_missing=0|avg_inflation=40|bound_ratio_median=1.0026195
+failure-mode|audit|fake-convergence|middle|total=10|rejected=0|accepted=10|notver=0|refutation_cert=0|accept_cert=10|accept_missing=0|avg_inflation=86|bound_ratio_median=1.0001516
+failure-mode|audit|quantized-pipeline|obvious|total=10|rejected=10|accepted=0|notver=0|refutation_cert=10|accept_cert=0|accept_missing=0|avg_inflation=n/a|bound_ratio_median=n/a
+failure-mode|audit|quantized-pipeline|near|total=10|rejected=0|accepted=10|notver=0|refutation_cert=0|accept_cert=10|accept_missing=0|avg_inflation=41.8|bound_ratio_median=1.002059
+failure-mode|audit|quantized-pipeline|middle|total=10|rejected=0|accepted=10|notver=0|refutation_cert=0|accept_cert=10|accept_missing=0|avg_inflation=79.8|bound_ratio_median=1.000325
+failure-mode-band|audit|band=obvious|total=70|rejected=70|accepted=0|notver=0|avg_inflation=n/a|bound_ratio_median=n/a
+failure-mode-band|audit|band=near|total=70|rejected=0|accepted=70|notver=0|avg_inflation=34.37143|bound_ratio_median=1.0034926
+failure-mode-band|audit|band=middle|total=70|rejected=0|accepted=50|notver=20|avg_inflation=99.6|bound_ratio_median=1.0001175
+WP-I boundary kappa=0 expectation_holds=true
+WP-I boundary kappa=1 finite expectation_holds=true
+WP-I boundary kappa=+inf expectation_holds=true
+WP-I boundary kappa=-inf expectation_holds=true
+WP-I boundary kappa=nan expectation_holds=true
+WP-I boundary checked=8 violations=0 nonconvergent=true singular=true overflow_rejected=true
+# Machine-generated numerical credibility audit
+| 审计基线 | snapshot | 2026-12-12 | `moon test src/verification/audit_master_test.mbt --no-parallelize --filter 'audit master emits*'` | src/verification/audit_master_test.mbt |
+| 类别 | 指标 | 实测 | 生成命令/种子 | 证据位置 |
+| --- | --- | ---: | --- | --- |
+| 判定率 | 无初始盒接受（膨胀前 → 膨胀后） | 0/240 → 240/240 | `moon test src/verification/audit_master_test.mbt --no-parallelize --filter 'audit master emits*'`；seed=20261208 | inflation_verification_test.mbt / audit_master_test.mbt |
+| 失败模式 | 明显档 Rejected 捕获 | 70/70 | `moon test src/verification/audit_master_test.mbt --no-parallelize --filter 'audit master emits*'`；seeds 0..9 per mode/band | failure_mode_test.mbt |
+| 失败模式 | 近真档误杀 | 0/70 | `moon test src/verification/audit_master_test.mbt --no-parallelize --filter 'audit master emits*'`；seeds 0..9 per mode/band | failure_mode_test.mbt |
+| 失败模式 | 中间档台账 / 违例 | 50/50 / 0 | `moon test src/verification/audit_master_test.mbt --no-parallelize --filter 'audit master emits*'`；seeds 0..9 per mode/band | failure_mode_test.mbt |
+| 证书 | 前置下界否决 Refutation 复核 | 70/70 | `moon test src/verification/audit_master_test.mbt --no-parallelize --filter 'audit master emits*'`；seeds 0..9 per mode/band | failure_mode_test.mbt |
+| 附注 | Newton 盒排除 witness 复核（非候选拒证） | 42/42 | `moon test src/verification/audit_master_test.mbt --no-parallelize --filter 'audit master emits*'`；固定构造审计（无 RNG 种子） | contradiction_certificate_test.mbt + certificate_coverage_test.mbt |
+| 证书 | 接受 Acceptance 复核 | 120/120；缺失 0 | `moon test src/verification/audit_master_test.mbt --no-parallelize --filter 'audit master emits*'`；seeds 0..9 per mode/band | failure_mode_test.mbt |
+| 附注 | κ 严格下界（advisory-only，拒绝路径=0） | 终态 0/30；advice 30/30；certificate=None 30/30 | `moon test src/verification/audit_master_test.mbt --no-parallelize --filter 'audit master emits*'`；固定构造审计（无 RNG 种子） | certificate_coverage_test.mbt / audit_master_test.mbt |
+| 证书 | κ 上界带证接受（KBoundEnclosure） | 接受证书 30/30；κ-bound 30/30；naive 一致 30/30；以 naive 为准降级 0 | `moon test src/verification/audit_master_test.mbt --no-parallelize --filter 'audit master emits*'`；固定构造审计（无 RNG 种子） | certificate_coverage_test.mbt / audit_master_test.mbt |
+| κ 边界穷举 | κ̄=0/有限/±inf/nan；Neumann 不收敛；逆算子奇异；溢出 | checked=8；violations=0 | `moon test src/verification/audit_master_test.mbt --no-parallelize --filter 'audit master emits*'` 或 `moon test src/verification/kappa_boundary_test.mbt --no-parallelize --filter 'WP-I kappa boundary*'` | kappa_boundary_test.mbt |
+| κ 负对照 | 反例级赋值给出 | 4/4（乘积溢出/贴边、Neumann 不收敛、逆算子奇异、κ 下界误用） | `moon test src/verification/kappa_boundary_test.mbt --no-parallelize --filter 'WP-I kappa negative*'` | kappa_boundary_test.mbt |
+| 语料族 | κ 奇异/不收敛 | samples=240；invalid=160；invalid_certificates=0；unsafe_accepts=0 | `moon test src/verification/corpus_registry_test.mbt --no-parallelize --filter 'RA corpus registry*'`；seed=2026121002；nightly=`moon test src/verification/corpus_registry_test.mbt --include-skipped --no-parallelize --filter 'Nightly*'` | corpus_registry_test.mbt / .github/workflows/nightly.yml |
+| 语料族 | κ 奇异/不收敛首例赋值 | seed=2026121002 index=0 mode=1 A=[[1,0];[0,1]] b=[1,2] x_hat=[1.0001,2] inverse=[[0,0];[0,0]] invalid=true | `moon test src/verification/corpus_registry_test.mbt --no-parallelize --filter 'RA corpus registry*'`；seed=2026121002 | corpus_registry_test.mbt |
+| 无证终态 | unproven_terminal | 0/480 | `moon test src/verification/audit_master_test.mbt --no-parallelize --filter 'audit master emits*'`；judgment 480 例固定语料（无 RNG 种子） | judgment_test.mbt |
+| 证书-结论错位 | misaligned_paths | 0/480 | `moon test src/verification/audit_master_test.mbt --no-parallelize --filter 'audit master emits*'`；judgment 480 例固定语料（无 RNG 种子） | judgment_test.mbt |
+| 恶意供盒 × 近真候选 | malicious_box | 240 / 误杀 0 | `moon test src/verification/corpus_registry_test.mbt --no-parallelize --filter 'RA corpus registry*'`；seed=2026121001 | corpus_registry_test.mbt / judgment_test.mbt |
+| 语料族 | 调用方对抗 | cases=240；false_kills=0；replayable_assignments=240 | `moon test src/verification/corpus_registry_test.mbt --no-parallelize --filter 'RA corpus registry*'`；seed=2026121001；nightly=`moon test src/verification/corpus_registry_test.mbt --include-skipped --no-parallelize --filter 'Nightly*'` | corpus_registry_test.mbt / .github/workflows/nightly.yml |
+| 语料族 | 相关符号 | product 10000000/0；power 100000/0；fallback_active 795+984=1779 | `moon test src/verification/corpus_registry_test.mbt --no-parallelize --filter 'RA corpus registry*'`；product seed=2026120905；power seed=2026121001；nightly=`moon test src/verification/corpus_registry_test.mbt --include-skipped --no-parallelize --filter 'Nightly*'` | corpus_registry_test.mbt / .github/workflows/nightly.yml |
+| 语料族 | 调用方对抗首例赋值 | seed=2026121001 index=0 shift=0.001 hole=0 gap=0.75 width=2 A=[[1,0],[0,3]] b=[0.5,6] x_hat=[0.501,2.001] box=[[0.50075,0.50225],[1.998,2.002]] | `moon test src/verification/corpus_registry_test.mbt --no-parallelize --filter 'RA corpus registry*'`；seed=2026121001 | corpus_registry_test.mbt |
+| 语料族 | 相关符号回退见证 | fallback_applied=true left_center=-1.9917582 left_coeffs=[-1.9608669] right_center=2.4172008 right_coeffs=[2.1324787] epsilon=-1 truth=-0.00879543527744886 interval=[-17.983189,-0.008792876] envelope_deviation=0 | `moon test src/verification/corpus_registry_test.mbt --no-parallelize --filter 'RA corpus registry*'`；product seed=2026120905 | corpus_registry_test.mbt |
+| 伪造审计 | 接受证书字段/端点/阈值/候选篡改 | 500 例；放行 0 | `moon test src/verification/audit_master_test.mbt --no-parallelize --filter 'audit master emits*'`；固定伪造语料（无 RNG 种子） | certificate_test.mbt |
+| 伪造审计 | 后端标签 + 膨胀元数据篡改 | 140 例；放行 0 | `moon test src/verification/audit_master_test.mbt --no-parallelize --filter 'audit master emits*'`；seeds 0..9 per mode/band | failure_mode_test.mbt |
+| 伪造审计 | 矛盾证书盒/K/逆矩阵篡改 | 120 例；放行 0 | `moon test src/verification/audit_master_test.mbt --no-parallelize --filter 'audit master emits*'`；固定构造审计（无 RNG 种子） | contradiction_certificate_test.mbt |
+| 仿射有效性 | product / power 命中 | product 10000000/0；power 100000/0；structures 1000/200 | `moon test src/verification/affine_adversarial_test.mbt --no-parallelize --filter 'AA *'`；product seed=2026120905；power seed=2026121001 | affine_adversarial_test.mbt / corpus_registry_test.mbt |
+| clip 退化 | safe_hull_fallback；fallback_active；链宽回退 | safe_hull_fallback=true；fallback_active=1779（product 795 + power 984）；raw_width_misses=6/200；max_relative_excess=4.382689724109682e-7；median_ratio=0.7103449858466834 | `moon test src/verification/corpus_registry_test.mbt --no-parallelize --filter 'RA corpus registry*'`；product seed=2026120905；power seed=2026121001；chain=`moon test src/verification/affine_chain_test.mbt --no-parallelize --filter 'affine chains*'` | affine.mbt / corpus_registry_test.mbt / affine_chain_test.mbt |
+| 残差余量 | undercounts；margin_violations；explicit_margin_cases；unrounded_undercounts；explicit | undercounts=0；margin_violations=0；explicit_margin_cases=145；unrounded_undercounts=513；explicit=true；checked=145；skipped_fallback_hulls=855；independent_checked=1000 | `moon test src/verification/audit_master_test.mbt --no-parallelize --filter 'audit master emits*'`；B6 seed=2026120907；WP-3 seed=2026121101 | rejection_regression_test.mbt / affine_residual_margin_test.mbt |
+| 负对照 | 反例级赋值给出 | 4/4；clip 负对照 7/7（赋值级） | `moon test src/verification/negative_controls_test.mbt --no-parallelize --filter 'NC*'`；seed=2026120907 | negative_controls_test.mbt |
+| 区间核边界 | 负/零/inf/nan/溢出 穷举 | checked=23；violations=0 | `moon test src/verification/interval_test.mbt --no-parallelize --filter 'interval boundary probe*'` | interval_test.mbt / affine_test.mbt |
+| B5 旧命中回归 | frozen_outside=false | outside=false；permanent_fixture=true；seed=2026128713 sample=14695 | `moon test src/verification/rejection_regression_test.mbt --no-parallelize --filter 'B5*'`；seed=2026128713 | rejection_regression_test.mbt |
+| 仿射 advisory | 链式宽度回退 | raw_width_misses=6/200；max_relative_excess=4.382689724109682e-7；median_ratio=0.7103449858466834 | `moon test src/verification/affine_chain_test.mbt --no-parallelize --filter 'affine chains*'`；seed=20261210 | affine_chain_test.mbt |
+| 形式化 | radius | 8 goals proved | cd proofs/affine && moon prove src/radius --why3-config why3.conf（probe 命令；不进生产 CI） | proofs/affine/src/radius |
+| 形式化 | add_abs | 1 goals proved | cd proofs/affine && moon prove src/add_abs --why3-config why3.conf（probe 命令；不进生产 CI） | proofs/affine/src/add_abs |
+| 形式化 | add_box | 2 goals proved | cd proofs/affine && moon prove src/add_box --why3-config why3.conf（probe 命令；不进生产 CI） | proofs/affine/src/add_box |
+| 形式化 | mul_abs | 2 goals proved | cd proofs/affine && moon prove src/mul_abs --why3-config why3.conf（probe 命令；不进生产 CI） | proofs/affine/src/mul_abs |
+| 形式化 | mul_box | 2 goals proved | cd proofs/affine && moon prove src/mul_box --why3-config why3.conf（probe 命令；不进生产 CI） | proofs/affine/src/mul_box |
+| 形式化 | mul_direct_2sym | 2 goals proved | cd proofs/affine && moon prove src/mul_direct_2sym --why3-config why3.conf（probe 命令；不进生产 CI） | proofs/affine/src/mul_direct_2sym |
+| 形式化 | hull_safe | 2 goals proved | cd proofs/affine && moon prove src/hull_safe --why3-config why3.conf（probe 命令；不进生产 CI） | proofs/affine/src/hull_safe |
+| 形式化 | residual_margin | 2 goals proved | cd proofs/affine && moon prove src/residual_margin --why3-config why3.conf（probe 命令；不进生产 CI） | proofs/affine/src/residual_margin |
+| 形式化 | 合计 | 21 goals proved | cd proofs/affine && 逐包执行 8 条 moon prove src/<package> --why3-config why3.conf（probe 命令；不进生产 CI；合计=上方各包 goals 之和） | proofs/affine |
+| 形式化 | 负对照 | 7 条 cannot prove（timeout 级）；赋值级重放 7/7 | cd proofs/affine && 逐包执行 moon prove src/neg_* --why3-config why3.conf（probe 命令；不进生产 CI）；赋值级重放=`moon test src/verification/negative_controls_test.mbt --no-parallelize --filter 'NC*'` | proofs/affine/src/neg_* / negative_controls_test.mbt |
+| 形式化 | lim_shared_2sym 归档 | 0/2 proved（timeout 级）；1 符号收缩重试 2/2 proved | cd proofs/affine && moon prove src/lim_shared_2sym --why3-config why3.conf；moon prove src/lim_shared_1sym --why3-config why3.conf（probe 命令；不进生产 CI） | proofs/affine/src/lim_shared_* |
+| 成本 | 近真档膨胀次数（平均 / 中位） | 34.37143 / 32 | `moon test src/verification/audit_master_test.mbt --no-parallelize --filter 'audit master emits*'`；seeds 0..9 per mode/band | failure_mode_test.mbt |
+| 松紧 | 近真档 bound/true 中位数 | 1.0034926 | `moon test src/verification/audit_master_test.mbt --no-parallelize --filter 'audit master emits*'`；seeds 0..9 per mode/band | failure_mode_test.mbt |
+| 松紧 | 链式仿射/朴素宽度比中位数 | 0.7103449858466834 | `moon test src/verification/affine_chain_test.mbt --no-parallelize --filter 'affine chains*'`；seed=20261210 | affine_chain_test.mbt |
+| 松紧 | 见证语料仿射/朴素宽度比中位数 | 0.999996643360193 | `moon test src/verification/affine_krawczyk_test.mbt --no-parallelize --filter 'affine krawczyk*'`；10 个固定夹具（无 RNG 种子） | affine_krawczyk_test.mbt |
+| 中间档台账 | band3_ledger | 50/50 | `moon test src/verification/audit_master_test.mbt --no-parallelize --filter 'audit master emits*'`；seeds 0..9 per mode/band | failure_mode_test.mbt |
+
+| 中间档接受台账 | 模式 | seed | true_error | certified_upper | threshold |
+| --- | --- | ---: | ---: | ---: | ---: |
+| 台账 | sign-flip | 0 | 0.00004 | 0.000040000803 | 0.0001 |
+| 台账 | sign-flip | 1 | 0.00004 | 0.00004000094 | 0.0001 |
+| 台账 | sign-flip | 2 | 0.00004 | 0.000040000763 | 0.0001 |
+| 台账 | sign-flip | 3 | 0.00004 | 0.00004000077 | 0.0001 |
+| 台账 | sign-flip | 4 | 0.00004 | 0.00004000123 | 0.0001 |
+| 台账 | sign-flip | 5 | 0.00004 | 0.000040000847 | 0.0001 |
+| 台账 | sign-flip | 6 | 0.00004 | 0.000040001065 | 0.0001 |
+| 台账 | sign-flip | 7 | 0.00004 | 0.00004000068 | 0.0001 |
+| 台账 | sign-flip | 8 | 0.00004 | 0.000040000905 | 0.0001 |
+| 台账 | sign-flip | 9 | 0.00004 | 0.00004000095 | 0.0001 |
+| 台账 | transpose-confusion | 0 | 0.000026082736 | 0.000026084139 | 0.0001 |
+| 台账 | transpose-confusion | 1 | 0.000009849318 | 0.000009850951 | 0.0001 |
+| 台账 | transpose-confusion | 2 | 0.000013790675 | 0.000013792308 | 0.0001 |
+| 台账 | transpose-confusion | 3 | 0.000007931725 | 0.000007933241 | 0.0001 |
+| 台账 | transpose-confusion | 4 | 0.0000021489104 | 0.0000021507738 | 0.0001 |
+| 台账 | transpose-confusion | 5 | 0.000026006834 | 0.000026008236 | 0.0001 |
+| 台账 | transpose-confusion | 6 | 0.000009547803 | 0.000009549668 | 0.0001 |
+| 台账 | transpose-confusion | 7 | 0.000014190911 | 0.000014192195 | 0.0001 |
+| 台账 | transpose-confusion | 8 | 0.000008284696 | 0.000008286329 | 0.0001 |
+| 台账 | transpose-confusion | 9 | 0.000002461602 | 0.0000024627668 | 0.0001 |
+| 台账 | significant-digit-truncation | 0 | 0.000045799883 | 0.00004580129 | 0.0001 |
+| 台账 | significant-digit-truncation | 1 | 0.000045799883 | 0.000045801524 | 0.0001 |
+| 台账 | significant-digit-truncation | 2 | 0.000045799883 | 0.00004580129 | 0.0001 |
+| 台账 | significant-digit-truncation | 3 | 0.000045799883 | 0.00004580129 | 0.0001 |
+| 台账 | significant-digit-truncation | 4 | 0.000045799883 | 0.00004580199 | 0.0001 |
+| 台账 | significant-digit-truncation | 5 | 0.000045799883 | 0.000045801524 | 0.0001 |
+| 台账 | significant-digit-truncation | 6 | 0.000045799883 | 0.000045801524 | 0.0001 |
+| 台账 | significant-digit-truncation | 7 | 0.000045799883 | 0.00004580129 | 0.0001 |
+| 台账 | significant-digit-truncation | 8 | 0.000045799883 | 0.00004580129 | 0.0001 |
+| 台账 | significant-digit-truncation | 9 | 0.000045799883 | 0.000045801757 | 0.0001 |
+| 台账 | fake-convergence | 0 | 0.000010000076 | 0.000010001476 | 0.0001 |
+| 台账 | fake-convergence | 1 | 0.000010000076 | 0.000010001476 | 0.0001 |
+| 台账 | fake-convergence | 2 | 0.000010000076 | 0.000010001243 | 0.0001 |
+| 台账 | fake-convergence | 3 | 0.000010000076 | 0.0000100019415 | 0.0001 |
+| 台账 | fake-convergence | 4 | 0.000010000076 | 0.000010001476 | 0.0001 |
+| 台账 | fake-convergence | 5 | 0.000010000076 | 0.000010001709 | 0.0001 |
+| 台账 | fake-convergence | 6 | 0.000010000076 | 0.000010001709 | 0.0001 |
+| 台账 | fake-convergence | 7 | 0.000010000076 | 0.000010001709 | 0.0001 |
+| 台账 | fake-convergence | 8 | 0.000010000076 | 0.000010001243 | 0.0001 |
+| 台账 | fake-convergence | 9 | 0.000010000076 | 0.000010001709 | 0.0001 |
+| 台账 | quantized-pipeline | 0 | 0.000005852664 | 0.000005854295 | 0.0001 |
+| 台账 | quantized-pipeline | 1 | 0.0000042307656 | 0.0000042326296 | 0.0001 |
+| 台账 | quantized-pipeline | 2 | 0.000003710622 | 0.0000037124853 | 0.0001 |
+| 台账 | quantized-pipeline | 3 | 0.000005021924 | 0.0000050235553 | 0.0001 |
+| 台账 | quantized-pipeline | 4 | 0.000006381655 | 0.000006383519 | 0.0001 |
+| 台账 | quantized-pipeline | 5 | 0.0000024648616 | 0.0000024660264 | 0.0001 |
+| 台账 | quantized-pipeline | 6 | 0.0000065878266 | 0.0000065893414 | 0.0001 |
+| 台账 | quantized-pipeline | 7 | 0.000004896079 | 0.0000048974775 | 0.0001 |
+| 台账 | quantized-pipeline | 8 | 0.0000044720946 | 0.0000044741914 | 0.0001 |
+| 台账 | quantized-pipeline | 9 | 0.0000064492924 | 0.0000064513893 | 0.0001 |
+
+Total tests: 1, passed: 1, failed: 0.

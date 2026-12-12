@@ -9,7 +9,7 @@ pub(all) enum SolverDiagnostic {
     error_code~ : String,
     message~ : String,
     agent_hint~ : String,
-    context~ : Map[String, String]
+    context~ : Map[String, String],
   )
 }
 

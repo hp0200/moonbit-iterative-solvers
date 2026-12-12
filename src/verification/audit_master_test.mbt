@@ -416,8 +416,13 @@ fn audit_run_contradiction_forgery() -> (Int32, Int32) {
 }
 
 ///|
+/// 审计基线日期：须随 `audit/snapshots/snapshot-<日期>.txt` 重新生成同步更新。
+/// 生成器读不到快照文件名，故集中为此单一常量；换快照时只改这一处。
+let audit_baseline_date : String = "2026-12-12"
+
+///|
 fn audit_master_result() -> AuditMasterResult {
-  let audit_date = "2026-12-10"
+  let audit_date = audit_baseline_date
   let failure = fm_run_corpus(Real, "audit")
   let inflation = audit_run_inflation_corpus()
   let contradictions = audit_run_contradiction_corpus()

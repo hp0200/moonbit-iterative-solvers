@@ -878,10 +878,90 @@ fn inflation_fallback_report(
 }
 
 ///|
-fn certificate_backend_of(backend : KrawczykBackend) -> CertificateBackend {
-  match backend {
-    Affine => CertificateBackend::Affine
-    Naive => CertificateBackend::Naive
+/// Widening-only precondition for the affine backend (`hull_safe`).
+///
+/// The affine path may drive the terminal decision only when its enclosure is a
+/// finite, ordered tightening that stayed inside the naive interval hull: every
+/// component must be contained in the matching naive component. That is the
+/// "widen only" half of the precondition - an enclosure that could only come out
+/// of the widening hull fallback (or of a divergent rounding path) exceeds the
+/// proved naive hull and is refused. The "never trim the true value" half is
+/// structural: `af_sound_mul_hull` clips nothing (B5), and the certificate replay
+/// stays naive. Equal components are accepted: they clip and widen nothing.
+pub fn hull_safe(affine : IntervalVector, naive : IntervalVector) -> Bool {
+  let n = naive.length()
+  if affine.length() != n {
+    return false
+  }
+  for i = 0; i < n; i = i + 1 {
+    let candidate_interval = affine.values[i]
+    let hull_interval = naive.values[i]
+    if !is_finite(candidate_interval.lower) ||
+      !is_finite(candidate_interval.upper) {
+      return false
+    }
+    if !(candidate_interval.lower <= candidate_interval.upper) {
+      return false
+    }
+    if candidate_interval.lower < hull_interval.lower ||
+      candidate_interval.upper > hull_interval.upper {
+      return false
+    }
+  }
+  true
+}
+
+///|
+/// Evaluate `hull_safe` on the box a terminal decision would actually start
+/// from, with the same interval matrix, point right-hand side and approximate
+/// inverse the replay uses. Any unavailable component (shape, non-finite entry,
+/// operator error) is reported as unsafe, so the caller keeps the naive backend.
+fn affine_hull_safe(
+  matrix : Array[Array[Float]],
+  b : Array[Float],
+  inverse_approx : Array[Array[Float]],
+  box : IntervalVector,
+) -> Bool {
+  let matrix_intervals = match real_matrix_as_intervals(matrix) {
+    Ok(value) => value
+    Err(_) => return false
+  }
+  let b_intervals = point_interval_vector(b)
+  let naive = match
+    try_krawczyk_operator(matrix_intervals, b_intervals, inverse_approx, box) {
+    Ok(value) => value
+    Err(_) => return false
+  }
+  let affine = match
+    try_krawczyk_operator_affine(
+      matrix_intervals, b_intervals, inverse_approx, box,
+    ) {
+    Ok(value) => value
+    Err(_) => return false
+  }
+  hull_safe(affine, naive)
+}
+
+///|
+/// Resolve a requested backend into the backend actually driving the terminal
+/// decision plus the audit label recorded on issued certificates.
+///
+/// `Affine` is used only when it was requested *and* the `hull_safe` pre-check
+/// passed. Otherwise the chain keeps the naive replay - which is what the
+/// certificate replay uses anyway - and labels the certificate `Fallback`, so an
+/// audit can distinguish "affine refused" from "naive requested".
+pub fn resolve_krawczyk_backend(
+  requested : KrawczykBackend,
+  hull_ok : Bool,
+) -> (KrawczykBackend, CertificateBackend) {
+  match requested {
+    Affine =>
+      if hull_ok {
+        (KrawczykBackend::Affine, CertificateBackend::Affine)
+      } else {
+        (KrawczykBackend::Naive, CertificateBackend::Fallback)
+      }
+    Naive => (KrawczykBackend::Naive, CertificateBackend::Naive)
   }
 }
 
@@ -893,7 +973,7 @@ fn issue_acceptance_certificate(
   inverse_approx : Array[Array[Float]],
   proof_box : IntervalVector?,
   threshold : Float,
-  backend : KrawczykBackend,
+  certificate_backend : CertificateBackend,
 ) -> CredibilityCertificate? {
   let start = match proof_box {
     Option::Some(value) => value
@@ -931,7 +1011,7 @@ fn issue_acceptance_certificate(
     inverse_approx,
     proof,
     threshold,
-    certificate_backend_of(backend),
+    certificate_backend,
     certified_box=certified,
     kappa_bound?,
   )
@@ -1135,16 +1215,16 @@ pub fn verify_solution_with_credibility(
     Some(value) => if value > 0 { value } else { 20 }
     Option::None => 20
   }
-  // `krawczyk_backend` is retained for source compatibility and audit calls.
-  // Terminal judgments are fixed to the naive replay plus interval residual;
-  // affine is advisory and must not re-enter the decision chain before B5 is
-  // fixed.
+  // The caller-requested backend is honored, but the affine backend may only
+  // enter the terminal decision after the `hull_safe` pre-check below: its
+  // enclosure has to be a finite tightening that stayed inside the naive
+  // (independently proved) hull. When the check fails the chain keeps the naive
+  // replay and the certificate records `Fallback`, so an audit can tell "affine
+  // refused" from "naive requested".
   let requested_backend = match krawczyk_backend {
     Some(value) => value
     Option::None => default_krawczyk_backend
   }
-  let _ = requested_backend
-  let backend = KrawczykBackend::Naive
   match verify_solution_with_diagnostic(matrix, b, x) {
     Err(diagnostic) => {
       let estimate = estimate_condition_number(matrix)
@@ -1198,6 +1278,22 @@ pub fn verify_solution_with_credibility(
         Some(value) => value
         Option::None => jacobi_inverse_approx(matrix)
       }
+      let decision_box = match initial_box {
+        Some(box) => Option::Some(box)
+        Option::None => inflation_initial_box(x)
+      }
+      let hull_ok = match requested_backend {
+        Affine =>
+          match decision_box {
+            Option::Some(box) =>
+              affine_hull_safe(matrix, b, approximate_inverse, box)
+            Option::None => false
+          }
+        Naive => false
+      }
+      let (backend, certificate_backend) = resolve_krawczyk_backend(
+        requested_backend, hull_ok,
+      )
       match initial_box {
         Some(box) => {
           // 候选位于 initial_box 中只是 Newton 迭代可执行的入口前置条件；
@@ -1273,7 +1369,7 @@ pub fn verify_solution_with_credibility(
                     approximate_inverse,
                     newton.proof_box,
                     threshold,
-                    backend,
+                    certificate_backend,
                   ),
                 )
               } else {
@@ -1316,6 +1412,14 @@ pub fn verify_solution_with_credibility(
           }
         }
         Option::None => {
+          // Self-inflation sizes its own boxes, so a `hull_safe` verdict taken on
+          // the seed box does not transfer to the expanded ones. The expansion
+          // therefore stays naive - which is also the operator the certificate
+          // replay repeats - and an affine request is recorded as `Fallback` so an
+          // audit still shows the downgrade.
+          let (inflation_backend, inflation_certificate_backend) = resolve_krawczyk_backend(
+            requested_backend, false,
+          )
           let strict_report = strict_kappa_report(
             matrix,
             b,
@@ -1331,7 +1435,7 @@ pub fn verify_solution_with_credibility(
             return strict_report
           }
           let inflation = verify_by_inflation(
-            matrix, b, x, approximate_inverse, backend,
+            matrix, b, x, approximate_inverse, inflation_backend,
           )
           match inflation.result {
             ProvenBounded(certified) => {
@@ -1371,7 +1475,7 @@ pub fn verify_solution_with_credibility(
                     approximate_inverse,
                     inflation.proof_box,
                     threshold,
-                    backend,
+                    inflation_certificate_backend,
                   ),
                 )
               } else {

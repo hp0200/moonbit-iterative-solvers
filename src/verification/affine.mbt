@@ -257,8 +257,9 @@ pub fn AffineForm::concrete(
 /// This helper is a hull fallback, not a clip: if the affine result is already
 /// inside the naive product, keep it; otherwise return the naive product as a
 /// sound interval hull. The naive product is independently proved, so the
-/// fallback can only widen. Affine remains advisory-only and never enters the
-/// proof chain; the proof replay is always naive.
+/// fallback can only widen. The proof replay is always naive; the terminal
+/// decision may use the affine backend only when `hull_safe` (in
+/// `credibility.mbt`) accepts the enclosure.
 fn af_sound_mul_hull(
   result : AffineForm,
   left : AffineForm,
