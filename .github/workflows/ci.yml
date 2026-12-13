@@ -19,11 +19,10 @@ jobs:
       - name: Check out repository
         uses: actions/checkout@v4
 
-      - name: Install MoonBit
-        run: |
-          export MOONBIT_INSTALL_VERSION="0.10.19+bee578715"
-          curl -fsSL https://cli.moonbitlang.com/install/unix.sh | bash
-          echo "$HOME/.moon/bin" >> "$GITHUB_PATH"
+      - name: Setup MoonBit
+        uses: chawyehsu/setup-moonup@v2
+        with:
+          moonbit-version: '0.1.20261207+454d7df'
 
       - name: Show toolchain version
         run: moon version
@@ -44,11 +43,10 @@ jobs:
       - name: Check out repository
         uses: actions/checkout@v4
 
-      - name: Install MoonBit
-        run: |
-          export MOONBIT_INSTALL_VERSION="0.10.19+bee578715"
-          curl -fsSL https://cli.moonbitlang.com/install/unix.sh | bash
-          echo "$HOME/.moon/bin" >> "$GITHUB_PATH"
+      - name: Setup MoonBit
+        uses: chawyehsu/setup-moonup@v2
+        with:
+          moonbit-version: '0.1.20261207+454d7df'
 
       - name: Check formatting
         run: moon fmt --check
