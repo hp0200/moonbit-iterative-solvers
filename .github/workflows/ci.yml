@@ -19,9 +19,10 @@ jobs:
       - name: Check out repository
         uses: actions/checkout@v4
 
-      - name: Install MoonBit
+      - name: Setup MoonBit
+        env:
+          MOONBIT_INSTALL_VERSION: 0.1.20261207
         run: |
-          export MOONBIT_INSTALL_VERSION="0.10.19+bee578715"
           curl -fsSL https://cli.moonbitlang.com/install/unix.sh | bash
           echo "$HOME/.moon/bin" >> "$GITHUB_PATH"
 
@@ -44,9 +45,10 @@ jobs:
       - name: Check out repository
         uses: actions/checkout@v4
 
-      - name: Install MoonBit
+      - name: Setup MoonBit
+        env:
+          MOONBIT_INSTALL_VERSION: 0.1.20261207
         run: |
-          export MOONBIT_INSTALL_VERSION="0.10.19+bee578715"
           curl -fsSL https://cli.moonbitlang.com/install/unix.sh | bash
           echo "$HOME/.moon/bin" >> "$GITHUB_PATH"
 
