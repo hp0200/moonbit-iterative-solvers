@@ -21,7 +21,7 @@ jobs:
 
       - name: Setup MoonBit
         env:
-          MOONBIT_INSTALL_VERSION: 0.1.20261207
+          MOONBIT_INSTALL_VERSION: 0.1.20261207+454d7df
         run: |
           curl -fsSL https://cli.moonbitlang.com/install/unix.sh | bash
           echo "$HOME/.moon/bin" >> "$GITHUB_PATH"
@@ -47,7 +47,7 @@ jobs:
 
       - name: Setup MoonBit
         env:
-          MOONBIT_INSTALL_VERSION: 0.1.20261207
+          MOONBIT_INSTALL_VERSION: 0.1.20261207+454d7df
         run: |
           curl -fsSL https://cli.moonbitlang.com/install/unix.sh | bash
           echo "$HOME/.moon/bin" >> "$GITHUB_PATH"
