@@ -1004,6 +1004,12 @@ fn issue_acceptance_certificate(
   let kappa_bound = KBoundEnclosureCertificate::issue(
     matrix, b, x, inverse_approx, threshold,
   )
+  // κ-lower evidence is acceptance-side only: a successful issuance is
+  // attached, a refused one (`None`) is attached as `None` and never changes
+  // the verdict.
+  let kappa_lower = KappaLowerCertificate::issue(
+    matrix, b, x, inverse_approx, threshold,
+  )
   let certificate = AcceptanceCertificate::issue(
     matrix,
     b,
@@ -1014,6 +1020,7 @@ fn issue_acceptance_certificate(
     certificate_backend,
     certified_box=certified,
     kappa_bound?,
+    kappa_lower?,
   )
   let wrapped = CredibilityCertificate::Acceptance(certificate)
   if verify_certificate(wrapped, matrix, b, x) {

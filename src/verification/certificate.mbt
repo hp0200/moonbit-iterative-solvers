@@ -81,6 +81,7 @@ pub struct AcceptanceCertificate {
   backend : CertificateBackend
   summary : String
   kappa_bound : KBoundEnclosureCertificate?
+  kappa_lower : KappaLowerCertificate?
 }
 
 ///|
@@ -383,6 +384,7 @@ pub fn AcceptanceCertificate::new(
   summary : String,
   certified_box? : IntervalVector,
   kappa_bound? : KBoundEnclosureCertificate,
+  kappa_lower? : KappaLowerCertificate,
 ) -> AcceptanceCertificate {
   let canonical_certified_box = match certified_box {
     Some(value) => value
@@ -400,6 +402,7 @@ pub fn AcceptanceCertificate::new(
     backend,
     summary,
     kappa_bound,
+    kappa_lower,
   }
 }
 
@@ -414,6 +417,7 @@ pub fn AcceptanceCertificate::issue(
   backend : CertificateBackend,
   certified_box? : IntervalVector,
   kappa_bound? : KBoundEnclosureCertificate,
+  kappa_lower? : KappaLowerCertificate,
 ) -> AcceptanceCertificate {
   let canonical_certified_box = match certified_box {
     Some(value) => value
@@ -434,6 +438,7 @@ pub fn AcceptanceCertificate::issue(
     ),
     certified_box=canonical_certified_box,
     kappa_bound?,
+    kappa_lower?,
   )
 }
 
@@ -810,9 +815,17 @@ fn verify_acceptance_certificate(
   if !certificate_box_bits_equal(intersection, certificate.certified_box) {
     return false
   }
-  match certificate.kappa_bound {
+  let kappa_bound_ok = match certificate.kappa_bound {
     Option::Some(value) =>
       verify_kappa_bound_certificate(value, certificate, matrix, rhs, candidate)
+    Option::None => true
+  }
+  if !kappa_bound_ok {
+    return false
+  }
+  match certificate.kappa_lower {
+    Option::Some(value) =>
+      verify_kappa_lower_certificate(value, matrix, rhs, candidate)
     Option::None => true
   }
 }
