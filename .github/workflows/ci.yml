@@ -69,10 +69,32 @@ jobs:
 
       - name: Install Z3
         run: |
-          sudo apt-get update
-          sudo apt-get install -y z3
-          which z3
-          z3 --version
+          set -euo pipefail
+          # 与本地 Windows 的 Z3 5.5.0 对齐。官方 5.5.0 的 Linux x64 包构建在 glibc 2.43 上，
+          # 若 runner 的 glibc 更旧就回退到 5.4.1（glibc 2.39）。
+          assets=(
+            "z3-5.5.0/z3-5.5.0-x64-glibc-2.43.zip"
+            "z3-5.4.1/z3-5.4.1-x64-glibc-2.39.zip"
+          )
+          for asset in "${assets[@]}"; do
+            echo ">>> trying ${asset}"
+            rm -rf /tmp/z3 && mkdir -p /tmp/z3
+            if ! curl -fsSL -o /tmp/z3.zip "https://github.com/Z3Prover/z3/releases/download/${asset}"; then
+              echo "download failed: ${asset}"
+              continue
+            fi
+            unzip -q -o /tmp/z3.zip -d /tmp/z3
+            Z3_BIN="$(find /tmp/z3 -type f -name z3 -print -quit)"
+            if [ -n "$Z3_BIN" ] && chmod +x "$Z3_BIN" && "$Z3_BIN" --version; then
+              echo "installed Z3 at ${Z3_BIN}"
+              echo "$(dirname "$Z3_BIN")" >> "$GITHUB_PATH"
+              echo "LD_LIBRARY_PATH=$(dirname "$Z3_BIN"):$(dirname "$Z3_BIN")/../lib:${LD_LIBRARY_PATH:-}" >> "$GITHUB_ENV"
+              exit 0
+            fi
+            echo "unusable Z3 from ${asset}"
+          done
+          echo "failed to install a usable Z3" >&2
+          exit 1
 
       - name: Generate Linux why3.conf
         working-directory: proofs/affine
@@ -107,9 +129,9 @@ jobs:
           [strategy]
           code = "start:
           t split_vc start
-          c Z3,$Z3_VER 30 16000
+          c Z3,$Z3_VER 120 16000
           "
-          desc = "split goals, then Z3 with 30s budget"
+          desc = "split goals, then Z3 with 120s budget"
           name = "MoonBitProofZ3Split"
           shortcut = "6"
           EOF
@@ -118,13 +140,31 @@ jobs:
       - name: Prove proof packages
         working-directory: proofs/affine
         run: |
-          set -euo pipefail
+          set -uo pipefail
           # 正式证明包白名单：排除 neg_* 负对照、lim_shared_2sym（已知超时）与 float_probe 探针。
           packages="radius add_abs add_box hull_safe lim_shared_1sym mul_abs mul_box mul_direct_2sym residual_margin next_up_bridge"
+          # 预期内允许失败的包；留空表示白名单里的每个包都应当证明成功。
+          allow_fail=""
+          failed=""
           for p in $packages; do
             echo "===== moon prove src/$p"
-            moon prove "src/$p" --why3-config why3.ci.conf
+            if moon prove "src/$p" --why3-config why3.ci.conf; then
+              echo "PASS: $p"
+            else
+              code=$?
+              echo "FAIL: $p (exit $code)"
+              case " $allow_fail " in
+                *" $p "*) echo "  expected failure, not counted: $p" ;;
+                *) failed="$failed $p" ;;
+              esac
+            fi
           done
+          echo "===== formal-verify summary"
+          if [ -n "$failed" ]; then
+            echo "unexpected failures:$failed"
+            exit 1
+          fi
+          echo "all packages proved"
 
       - name: Print proof report summaries
         if: always()

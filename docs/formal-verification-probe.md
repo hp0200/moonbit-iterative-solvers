@@ -518,10 +518,11 @@ session 目录这一步，位于配置被消费之后，因此 `why3.conf` 的 `
 因 Windows 宿主工具链 Bug，形式化验证已在 Linux CI 环境实现归档：
 
 - `.github/workflows/ci.yml` 新增 `formal-verify` job，运行在 `ubuntu-latest`。
-- 该 job 安装 Z3（`sudo apt-get install -y z3`），在 `proofs/affine` 下动态生成
+- 该 job 下载官方 Z3 Linux x64 发行包（`z3-5.5.0-x64-glibc-2.43.zip`，glibc 过旧时回退
+  `z3-5.4.1-x64-glibc-2.39.zip`）而不是 `apt-get install z3`，在 `proofs/affine` 下动态生成
   `why3.ci.conf`：`datadir` 取自 `find "$HOME/.moon" -name provers-detection-data.conf`，
   `libdir` 为 `$HOME/.moon/lib/why3`，`[partial_prover]` 的 `path` 取自 `command -v z3`、
-  `version` 取自 `z3 --version`；随后执行
+  `version` 取自 `z3 --version`，策略 `c Z3,<ver> 120 16000`（超时 120 秒）；随后执行
   `moon prove src/radius --why3-config why3.ci.conf`。
 - `proofs/affine/_build/verif/**/*.proof.json` 通过 `actions/upload-artifact@v4` 归档。
 
@@ -564,3 +565,7 @@ CI：`.github/workflows/ci.yml` 的 `formal-verify` 从只跑 `src/radius` 改�
 `mul_box`、`mul_direct_2sym`、`residual_margin`、`next_up_bridge`），排除 `neg_*`
 负对照、`lim_shared_2sym`（已知超时）与 `float_probe` 探针；`**/*.proof.json` 归档规则
 不变，新包的 `.proof.json` 一并上传。新包尚未在 CI 上实际运行，结果以 Actions 日志为准。
+
+2026-12-12 修订：`formal-verify` 的 Z3 改为下载官方发行包（5.5.0，glibc 过旧回退 5.4.1），
+策略超时由 30 秒提高到 120 秒；`Prove proof packages` 循环不再因单个包失败提前退出，
+而是跑完后打印失败列表，只有出现预期外的失败才以非零退出。
