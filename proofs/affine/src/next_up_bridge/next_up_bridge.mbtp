@@ -1,0 +1,81 @@
+// next_up_bridge：binary32 位模式的保序键与 next_up / next_down 位步进。
+//
+// 约定：把 IEEE-754 binary32 的 32 位原始模式读成有符号 Int32。
+//   bits >= 0  -> 符号位为 0（含 +0.0 与正半区）
+//   bits <  0  -> 符号位为 1（含 -0.0，其位模式为 -2147483648）
+// 本包只做位模式的整数代数，不建模指数/尾数分解，也不建模 IEEE 舍入。
+
+fn order_key(bits : Int32) -> Int32 {
+  if bits < 0 {
+    -bits - 2147483647 - 2
+  } else {
+    bits
+  }
+}
+
+fn next_up_bits(bits : Int32) -> Int32 {
+  if bits < 0 {
+    bits - 1
+  } else {
+    bits + 1
+  }
+}
+
+fn next_down_bits(bits : Int32) -> Int32 {
+  if bits < 0 {
+    bits + 1
+  } else {
+    bits - 1
+  }
+}
+
+// 正半区：位模式 +1，保序键恰好 +1。
+lemma order_key_positive_step(bits : Int32) where {
+  proof_require: 0 <= bits,
+  proof_ensure: order_key(bits + 1) == order_key(bits) + 1,
+} {
+}
+
+// 负半区：位模式 -1（朝零方向），保序键同样恰好 +1。
+lemma order_key_negative_step(bits : Int32) where {
+  proof_require: bits < 0,
+  proof_ensure: order_key(bits - 1) == order_key(bits) + 1,
+} {
+}
+
+// 步进不内缩：next_up 在保序键上不会变小。
+lemma next_up_never_shrinks(bits : Int32) where {
+  proof_ensure: order_key(bits) <= order_key(next_up_bits(bits)),
+} {
+}
+
+// 零值边界：+0.0 的位模式 0 的 next_up 是位模式 1（+min_subnormal）。
+lemma next_up_zero_boundary(x : Int32) where {
+  proof_require: x == 0,
+  proof_ensure: next_up_bits(x) == 1,
+  proof_ensure: order_key(next_up_bits(x)) == order_key(x) + 1,
+} {
+}
+
+// 有限非 NaN 的正半区不越界：位模式不超过 +inf 的 2139095040。
+lemma next_up_positive_stays_below_inf(bits : Int32) where {
+  proof_require: 0 <= bits,
+  proof_require: bits < 2139095040,
+  proof_ensure: next_up_bits(bits) <= 2139095040,
+} {
+}
+
+// 有限非 NaN 的负半区不越界：位模式不超过 -inf 的 -8388608。
+lemma next_up_negative_stays_above_neg_inf(bits : Int32) where {
+  proof_require: -8388608 < bits,
+  proof_require: bits < 0,
+  proof_ensure: -8388608 <= next_up_bits(bits),
+} {
+}
+
+// next_down 对称：在保序键上不会变大。
+lemma next_down_never_grows(bits : Int32) where {
+  proof_require: 0 < bits,
+  proof_ensure: order_key(next_down_bits(bits)) <= order_key(bits),
+} {
+}

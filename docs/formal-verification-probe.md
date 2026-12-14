@@ -527,3 +527,40 @@ session 目录这一步，位于配置被消费之后，因此 `why3.conf` 的 `
 
 当前该 job 只跑 `src/radius` 一个包作冒烟验证，其余 16 个证明包待冒烟通过后再扩展。
 该 job 尚未在 CI 上实际运行，运行结果以 Actions 日志为准。
+
+## 追加：Float 路径的位模式桥接包 `next_up_bridge`（2026-12-12）
+
+`.mbtp` 逻辑体不支持 `Float`，现有 23 goals 全是整数骨架。为把 `next_up`/`next_down`
+的舍入不变式接到生产 `Float` 路径，新增独立包
+`proofs/affine/src/next_up_bridge/`，做法是把 IEEE-754 binary32 的 32 位原始模式读成
+有符号 `Int32`，在整数域上论证位步进：
+
+- `order_key(bits)`：保序键。`bits >= 0` 时等于 `bits`；`bits < 0` 时等于
+  `-bits - 2147483649`（把符号位为 1 的半区翻转并整体压到 0 以下，使 -0.0 的键为 -1）。
+- `next_up_bits(bits)`：`bits < 0` 时 `bits - 1`（朝零方向），否则 `bits + 1`。
+- `next_down_bits(bits)`：取相反方向。
+
+七条 lemma：
+
+1. `order_key_positive_step`：`0 <= bits` 时 `order_key(bits + 1) == order_key(bits) + 1`。
+2. `order_key_negative_step`：`bits < 0` 时 `order_key(bits - 1) == order_key(bits) + 1`。
+3. `next_up_never_shrinks`：`order_key(bits) <= order_key(next_up_bits(bits))`（步进不内缩）。
+4. `next_up_zero_boundary`：`x == 0` 时 `next_up_bits(x) == 1`（+0.0 的后继是位模式 1，
+   即 +min_subnormal）。
+5. `next_up_positive_stays_below_inf`：`0 <= bits < 2139095040` 时
+   `next_up_bits(bits) <= 2139095040`（+inf 的位模式）。
+6. `next_up_negative_stays_above_neg_inf`：`-8388608 < bits < 0` 时
+   `next_up_bits(bits) >= -8388608`（-inf 的位模式）。
+7. `next_down_never_grows`：`0 < bits` 时
+   `order_key(next_down_bits(bits)) <= order_key(bits)`。
+
+边界声明：本包只建模位模式的整数序，不建模指数/尾数分解、次正规数语义、NaN 传播，
+也不建模 IEEE 舍入误差；`Int32` 在 proof prelude 中按无界数学整数解释，32 位溢出不在
+模型内。它不是“生产 Float 实现已验证”，只是把 `next_up`/`next_down` 的位步进方向从
+读代码推断变成机器检查的整数引理。
+
+CI：`.github/workflows/ci.yml` 的 `formal-verify` 从只跑 `src/radius` 改为按白名单循环
+10 个包（`radius`、`add_abs`、`add_box`、`hull_safe`、`lim_shared_1sym`、`mul_abs`、
+`mul_box`、`mul_direct_2sym`、`residual_margin`、`next_up_bridge`），排除 `neg_*`
+负对照、`lim_shared_2sym`（已知超时）与 `float_probe` 探针；`**/*.proof.json` 归档规则
+不变，新包的 `.proof.json` 一并上传。新包尚未在 CI 上实际运行，结果以 Actions 日志为准。

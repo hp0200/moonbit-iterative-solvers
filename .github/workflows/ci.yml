@@ -115,9 +115,16 @@ jobs:
           EOF
           cat why3.ci.conf
 
-      - name: Prove src/radius
+      - name: Prove proof packages
         working-directory: proofs/affine
-        run: moon prove src/radius --why3-config why3.ci.conf
+        run: |
+          set -euo pipefail
+          # 正式证明包白名单：排除 neg_* 负对照、lim_shared_2sym（已知超时）与 float_probe 探针。
+          packages="radius add_abs add_box hull_safe lim_shared_1sym mul_abs mul_box mul_direct_2sym residual_margin next_up_bridge"
+          for p in $packages; do
+            echo "===== moon prove src/$p"
+            moon prove "src/$p" --why3-config why3.ci.conf
+          done
 
       - name: Print proof report summaries
         if: always()
