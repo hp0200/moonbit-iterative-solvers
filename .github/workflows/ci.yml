@@ -3,6 +3,7 @@ name: CI
 on:
   push:
   pull_request:
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -50,3 +51,82 @@ jobs:
 
       - name: Check formatting
         run: moon fmt --check
+
+  formal-verify:
+    name: formal-verify (ubuntu-latest)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Setup MoonBit
+        run: |
+          curl -fsSL https://cli.moonbitlang.com/install/unix.sh | bash
+          echo "$HOME/.moon/bin" >> "$GITHUB_PATH"
+
+      - name: Show toolchain version
+        run: moon version
+
+      - name: Install Z3
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y z3
+          which z3
+          z3 --version
+
+      - name: Generate Linux why3.conf
+        working-directory: proofs/affine
+        run: |
+          set -euo pipefail
+          Z3_BIN="$(command -v z3)"
+          Z3_VER="$(z3 --version | sed -E 's/^Z3 version ([0-9]+(\.[0-9]+)*).*/\1/')"
+          WHY3_CONF="$(find "$HOME/.moon" -name provers-detection-data.conf -print -quit || true)"
+          WHY3_DATA="$(dirname "${WHY3_CONF:-/nonexistent}")"
+          WHY3_LIB="$HOME/.moon/lib/why3"
+          echo "Z3_BIN=$Z3_BIN"
+          echo "Z3_VER=$Z3_VER"
+          echo "WHY3_DATA=$WHY3_DATA"
+          echo "WHY3_LIB=$WHY3_LIB"
+          test -n "$Z3_BIN"
+          test -d "$WHY3_DATA"
+          test -d "$WHY3_LIB"
+          cat > why3.ci.conf <<EOF
+          [main]
+          magic = 14
+          datadir = "$WHY3_DATA"
+          libdir = "$WHY3_LIB"
+          memlimit = 16000
+          running_provers_max = 16
+          timelimit = 120.000000
+
+          [partial_prover]
+          name = "Z3"
+          path = "$Z3_BIN"
+          version = "$Z3_VER"
+
+          [strategy]
+          code = "start:
+          t split_vc start
+          c Z3,$Z3_VER 30 16000
+          "
+          desc = "split goals, then Z3 with 30s budget"
+          name = "MoonBitProofZ3Split"
+          shortcut = "6"
+          EOF
+          cat why3.ci.conf
+
+      - name: Prove src/radius
+        working-directory: proofs/affine
+        run: moon prove src/radius --why3-config why3.ci.conf
+
+      - name: Print proof report summaries
+        if: always()
+        run: find proofs/affine/_build/verif -name '*.proof.json' -exec sh -c 'echo "--- $1"; cat "$1"; echo' _ {} \; || true
+
+      - name: Upload proof reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: formal-verify-proof-reports
+          path: proofs/affine/_build/verif/**/*.proof.json
+          if-no-files-found: warn

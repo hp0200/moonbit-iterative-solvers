@@ -402,8 +402,8 @@ Z3 version 5.5.0 - 64 bit
 
 证明模型固定为 `Int32` 系数与 `FixedArray[Int32]`，固定两个符号维度
 （`a0 + a1*e1 + a2*e2`）。`Int32` 在 proof prelude 中按无界数学整数解释；机器整数溢出
-不在模型内。`why3.conf` 使用 `split_vc` 后调用 Z3 5.5.0；它不参与
-`.github/workflows/ci.yml`。
+不在模型内。`why3.conf` 使用 `split_vc` 后调用 Z3 5.5.0。自 2026-12-12 起，该配置由
+`.github/workflows/ci.yml` 的 `formal-verify` job 在 Linux 上使用（见文末）。
 
 ### 正向 goal 与原文
 
@@ -496,3 +496,34 @@ hp0200/moonbit-iterative-solvers-proof/lim_shared_1sym
 已证明对象为无舍入、有界维度整数骨架；生产 Float/IEEE-754 实现（含
 next_up/next_down）不在证明范围内，由采样包含语料（500 例违例 0）、链式语料
 （200 条违例 0）、伪造语料（放行 0）覆盖；模型与实现对应关系列为后续工作。
+
+## 追加：迁移到 Linux CI（2026-12-12）
+
+项目迁移到纯英文路径后，2026-12-08 的本地证明在 Windows 宿主上不再可复现。
+`moon prove src/radius --why3-config why3.conf` 的原文：
+
+```text
+anomaly: Unix.Unix_error(Unix.EINVAL, "mkdir", "\\\\?")
+hp0200/moonbit-iterative-solvers-proof/radius
+  Failed: anomaly: Unix.Unix_error(Unix.EINVAL, "mkdir", "\\\\?")
+```
+
+失败点不在配置读取。`datadir`/`libdir` 已指向实际存在的
+`C:/Users/hp/.moon/share/why3` 与 `C:/Users/hp/.moon/lib/why3`，把 `--why3-config`
+换成绝对路径后报错逐字相同。对照 `_build/verif/`：17 个包目录都留有
+`.why3harness/<md5>/why3session.xml`，只有 `float_probe` 没有。崩溃发生在 Why3 创建
+session 目录这一步，位于配置被消费之后，因此 `why3.conf` 的 `datadir`、`libdir`、
+`loadpath` 均无法影响它。
+
+因 Windows 宿主工具链 Bug，形式化验证已在 Linux CI 环境实现归档：
+
+- `.github/workflows/ci.yml` 新增 `formal-verify` job，运行在 `ubuntu-latest`。
+- 该 job 安装 Z3（`sudo apt-get install -y z3`），在 `proofs/affine` 下动态生成
+  `why3.ci.conf`：`datadir` 取自 `find "$HOME/.moon" -name provers-detection-data.conf`，
+  `libdir` 为 `$HOME/.moon/lib/why3`，`[partial_prover]` 的 `path` 取自 `command -v z3`、
+  `version` 取自 `z3 --version`；随后执行
+  `moon prove src/radius --why3-config why3.ci.conf`。
+- `proofs/affine/_build/verif/**/*.proof.json` 通过 `actions/upload-artifact@v4` 归档。
+
+当前该 job 只跑 `src/radius` 一个包作冒烟验证，其余 16 个证明包待冒烟通过后再扩展。
+该 job 尚未在 CI 上实际运行，运行结果以 Actions 日志为准。
