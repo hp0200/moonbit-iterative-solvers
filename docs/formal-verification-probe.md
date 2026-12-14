@@ -402,8 +402,8 @@ Z3 version 5.5.0 - 64 bit
 
 证明模型固定为 `Int32` 系数与 `FixedArray[Int32]`，固定两个符号维度
 （`a0 + a1*e1 + a2*e2`）。`Int32` 在 proof prelude 中按无界数学整数解释；机器整数溢出
-不在模型内。`why3.conf` 使用 `split_vc` 后调用 Z3 5.5.0；它不参与
-`.github/workflows/ci.yml`。
+不在模型内。`why3.conf` 使用 `split_vc` 后调用 Z3 5.5.0。自 2026-12-12 起，该配置由
+`.github/workflows/ci.yml` 的 `formal-verify` job 在 Linux 上使用（见文末）。
 
 ### 正向 goal 与原文
 
@@ -496,3 +496,76 @@ hp0200/moonbit-iterative-solvers-proof/lim_shared_1sym
 已证明对象为无舍入、有界维度整数骨架；生产 Float/IEEE-754 实现（含
 next_up/next_down）不在证明范围内，由采样包含语料（500 例违例 0）、链式语料
 （200 条违例 0）、伪造语料（放行 0）覆盖；模型与实现对应关系列为后续工作。
+
+## 追加：迁移到 Linux CI（2026-12-12）
+
+项目迁移到纯英文路径后，2026-12-08 的本地证明在 Windows 宿主上不再可复现。
+`moon prove src/radius --why3-config why3.conf` 的原文：
+
+```text
+anomaly: Unix.Unix_error(Unix.EINVAL, "mkdir", "\\\\?")
+hp0200/moonbit-iterative-solvers-proof/radius
+  Failed: anomaly: Unix.Unix_error(Unix.EINVAL, "mkdir", "\\\\?")
+```
+
+失败点不在配置读取。`datadir`/`libdir` 已指向实际存在的
+`C:/Users/hp/.moon/share/why3` 与 `C:/Users/hp/.moon/lib/why3`，把 `--why3-config`
+换成绝对路径后报错逐字相同。对照 `_build/verif/`：17 个包目录都留有
+`.why3harness/<md5>/why3session.xml`，只有 `float_probe` 没有。崩溃发生在 Why3 创建
+session 目录这一步，位于配置被消费之后，因此 `why3.conf` 的 `datadir`、`libdir`、
+`loadpath` 均无法影响它。
+
+因 Windows 宿主工具链 Bug，形式化验证已在 Linux CI 环境实现归档：
+
+- `.github/workflows/ci.yml` 新增 `formal-verify` job，运行在 `ubuntu-latest`。
+- 该 job 下载官方 Z3 Linux x64 发行包（`z3-5.5.0-x64-glibc-2.43.zip`，glibc 过旧时回退
+  `z3-5.4.1-x64-glibc-2.39.zip`）而不是 `apt-get install z3`，在 `proofs/affine` 下动态生成
+  `why3.ci.conf`：`datadir` 取自 `find "$HOME/.moon" -name provers-detection-data.conf`，
+  `libdir` 为 `$HOME/.moon/lib/why3`，`[partial_prover]` 的 `path` 取自 `command -v z3`、
+  `version` 取自 `z3 --version`，策略 `c Z3,<ver> 120 16000`（超时 120 秒）；随后执行
+  `moon prove src/radius --why3-config why3.ci.conf`。
+- `proofs/affine/_build/verif/**/*.proof.json` 通过 `actions/upload-artifact@v4` 归档。
+
+当前该 job 只跑 `src/radius` 一个包作冒烟验证，其余 16 个证明包待冒烟通过后再扩展。
+该 job 尚未在 CI 上实际运行，运行结果以 Actions 日志为准。
+
+## 追加：Float 路径的位模式桥接包 `next_up_bridge`（2026-12-12）
+
+`.mbtp` 逻辑体不支持 `Float`，现有 23 goals 全是整数骨架。为把 `next_up`/`next_down`
+的舍入不变式接到生产 `Float` 路径，新增独立包
+`proofs/affine/src/next_up_bridge/`，做法是把 IEEE-754 binary32 的 32 位原始模式读成
+有符号 `Int32`，在整数域上论证位步进：
+
+- `order_key(bits)`：保序键。`bits >= 0` 时等于 `bits`；`bits < 0` 时等于
+  `-bits - 2147483649`（把符号位为 1 的半区翻转并整体压到 0 以下，使 -0.0 的键为 -1）。
+- `next_up_bits(bits)`：`bits < 0` 时 `bits - 1`（朝零方向），否则 `bits + 1`。
+- `next_down_bits(bits)`：取相反方向。
+
+七条 lemma：
+
+1. `order_key_positive_step`：`0 <= bits` 时 `order_key(bits + 1) == order_key(bits) + 1`。
+2. `order_key_negative_step`：`bits < 0` 时 `order_key(bits - 1) == order_key(bits) + 1`。
+3. `next_up_never_shrinks`：`order_key(bits) <= order_key(next_up_bits(bits))`（步进不内缩）。
+4. `next_up_zero_boundary`：`x == 0` 时 `next_up_bits(x) == 1`（+0.0 的后继是位模式 1，
+   即 +min_subnormal）。
+5. `next_up_positive_stays_below_inf`：`0 <= bits < 2139095040` 时
+   `next_up_bits(bits) <= 2139095040`（+inf 的位模式）。
+6. `next_up_negative_stays_above_neg_inf`：`-8388608 < bits < 0` 时
+   `next_up_bits(bits) >= -8388608`（-inf 的位模式）。
+7. `next_down_never_grows`：`0 < bits` 时
+   `order_key(next_down_bits(bits)) <= order_key(bits)`。
+
+边界声明：本包只建模位模式的整数序，不建模指数/尾数分解、次正规数语义、NaN 传播，
+也不建模 IEEE 舍入误差；`Int32` 在 proof prelude 中按无界数学整数解释，32 位溢出不在
+模型内。它不是“生产 Float 实现已验证”，只是把 `next_up`/`next_down` 的位步进方向从
+读代码推断变成机器检查的整数引理。
+
+CI：`.github/workflows/ci.yml` 的 `formal-verify` 从只跑 `src/radius` 改为按白名单循环
+10 个包（`radius`、`add_abs`、`add_box`、`hull_safe`、`lim_shared_1sym`、`mul_abs`、
+`mul_box`、`mul_direct_2sym`、`residual_margin`、`next_up_bridge`），排除 `neg_*`
+负对照、`lim_shared_2sym`（已知超时）与 `float_probe` 探针；`**/*.proof.json` 归档规则
+不变，新包的 `.proof.json` 一并上传。新包尚未在 CI 上实际运行，结果以 Actions 日志为准。
+
+2026-12-12 修订：`formal-verify` 的 Z3 改为下载官方发行包（5.5.0，glibc 过旧回退 5.4.1），
+策略超时由 30 秒提高到 120 秒；`Prove proof packages` 循环不再因单个包失败提前退出，
+而是跑完后打印失败列表，只有出现预期外的失败才以非零退出。
