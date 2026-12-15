@@ -1010,6 +1010,34 @@ fn issue_acceptance_certificate(
   let kappa_lower = KappaLowerCertificate::issue(
     matrix, b, x, inverse_approx, threshold,
   )
+  // Optional affine hull evidence: acceptance-side only, issued only when the
+  // certificate backend is Affine. The affine image is recomputed on the
+  // certificate proof box and attached only when it stays inside the naive
+  // image (`hull_safe`); any refusal attaches `None` and never changes the
+  // verdict.
+  let affine_image = match certificate_backend {
+    CertificateBackend::Affine =>
+      match
+        try_krawczyk_operator_affine(
+          matrix_intervals, b_intervals, inverse_approx, proof,
+        ) {
+        Err(_) => Option::None
+        Ok(affine) =>
+          match
+            try_krawczyk_operator(
+              matrix_intervals, b_intervals, inverse_approx, proof,
+            ) {
+            Err(_) => Option::None
+            Ok(naive_image) =>
+              if hull_safe(affine, naive_image) {
+                Some(affine)
+              } else {
+                Option::None
+              }
+          }
+      }
+    _ => Option::None
+  }
   let certificate = AcceptanceCertificate::issue(
     matrix,
     b,
@@ -1021,6 +1049,7 @@ fn issue_acceptance_certificate(
     certified_box=certified,
     kappa_bound?,
     kappa_lower?,
+    affine_image?,
   )
   let wrapped = CredibilityCertificate::Acceptance(certificate)
   if verify_certificate(wrapped, matrix, b, x) {
