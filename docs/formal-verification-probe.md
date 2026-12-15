@@ -569,3 +569,37 @@ CI：`.github/workflows/ci.yml` 的 `formal-verify` 从只跑 `src/radius` 改�
 2026-12-12 修订：`formal-verify` 的 Z3 改为下载官方发行包（5.5.0，glibc 过旧回退 5.4.1），
 策略超时由 30 秒提高到 120 秒；`Prove proof packages` 循环不再因单个包失败提前退出，
 而是跑完后打印失败列表，只有出现预期外的失败才以非零退出。
+
+## 追加：Float 区间外扩位模式桥接包 float_hull_bridge（2026-12-15）
+
+在 `next_up_bridge` 的基础上新增独立证明包
+`proofs/affine/src/float_hull_bridge/`（`moon.pkg` 为 `proof_enabled = true`），
+用 `Int32` 位模式表达「区间端点各自向外扩一步后仍包含原区间内任意值」以及有序键单调性：
+
+- helper：`order_key(bits)`（保序键，与 `next_up_bridge` 语义一致）、
+  `next_up_bits(bits)`、`next_down_bits(bits)`；新包自带实现，不跨包 import 引理。
+- lemma `lower_outward_nonnegative(lo, x)`：`0 <= lo` 且
+  `order_key(lo) <= order_key(x)` 时，
+  `order_key(next_down_bits(lo)) <= order_key(x)`。
+- lemma `lower_outward_negative(lo, x)`：`lo < -1` 且
+  `order_key(lo) <= order_key(x)` 时，
+  `order_key(next_down_bits(lo)) <= order_key(x)`（覆盖负半区有限值，避开 `-1` 的 NaN 邻域）。
+- lemma `upper_outward(hi, x)`：`order_key(x) <= order_key(hi)` 时，
+  `order_key(x) <= order_key(next_up_bits(hi))`。
+- lemma `residual_margin_scaled_monotone(exact, stored, scale)`：`0 <= exact`、
+  `exact <= stored`、`0 <= scale` 时，`0 <= exact * scale` 且
+  `exact * scale <= stored * scale`。
+
+覆盖的不变式：在 `0 <= lo` 或 `lo < -1` 的位模式域内，低位端点经
+`next_down_bits` 外扩后不会在有序键意义下内缩；高位端点经 `next_up_bits` 外扩后
+也不会内缩，因此原区间内任意 `x` 仍落在外扩端点的内侧；同时包含
+`residual_margin` 整数缩放版的非负性与单调性。
+
+边界声明：本包仍是位模式的整数代数建模，只覆盖端点外扩与有序键不变式；不建模
+IEEE-754 指数/尾数分解，不建模次正规数舍入语义，也不建模 NaN 传播；`Int32` 在
+proof prelude 中按无界数学整数解释，32 位溢出不在模型内。它不是「生产 Float 路径已验证」。
+
+CI：`.github/workflows/ci.yml` 的 `formal-verify` 白名单在 `next_up_bridge` 之后追加
+`float_hull_bridge`，其余步骤不变；本地 Windows 上 `moon prove` 的
+`anomaly: Unix.Unix_error(Unix.EINVAL, "mkdir", "\\\\?")` 工具链 Bug 仍由 Linux CI
+承担验证，结果以 Actions 日志与上传的 `*.proof.json` 为准。

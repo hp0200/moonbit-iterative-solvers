@@ -142,7 +142,7 @@ jobs:
         run: |
           set -uo pipefail
           # 正式证明包白名单：排除 neg_* 负对照、lim_shared_2sym（已知超时）与 float_probe 探针。
-          packages="radius add_abs add_box hull_safe lim_shared_1sym mul_abs mul_box mul_direct_2sym residual_margin next_up_bridge"
+          packages="radius add_abs add_box hull_safe lim_shared_1sym mul_abs mul_box mul_direct_2sym residual_margin next_up_bridge float_hull_bridge"
           # 预期内允许失败的包；留空表示白名单里的每个包都应当证明成功。
           allow_fail=""
           failed=""
