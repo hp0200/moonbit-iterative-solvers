@@ -1,8 +1,8 @@
 # 数值可信度审计报告
 
-- Date: 2026-12-12
+- Date: 2026-12-15
 - Toolchain: 0.1.20261207（moon/moonrun 同版本）
-- 数据来源：`audit/snapshots/snapshot-2026-12-12.txt`（135 行，末尾 `Total tests: 1, passed: 1, failed: 0.`）
+- 数据来源：`audit/snapshots/snapshot-2026-12-15.txt`（136 行，末尾 `Total tests: 1, passed: 1, failed: 0.`）
 - 生成器：`src/verification/audit_master_test.mbt`（幂等：连续两次运行逐行一致）
 
 > 本文件是机器审计表的人工抄录版。每个数字都能在下表「快照行」列标出的位置原样找到；抄不到的条目已删除，不做补写。
@@ -20,14 +20,20 @@
 | `γ_n` | `n·u/(1−n·u)`，`u` 为 Float32 单位舍入误差 `2⁻²⁴` |
 | `next_up` / `next_down` | 向 ±∞ 方向的相邻可表示浮点数；溢出或 NaN 一律失败关闭 |
 | 默认后端 | `Affine`；结果仍受 naive sound hull 回退与 naive 重放权威约束，两者不一致时以 naive 为准 |
-| κ 严格下界 | advisory-only，不签发终态证书 |
+| κ 严格下界 | 拒绝侧不签发终态证书（只进 advice）；接受侧仅以 KappaLowerCertificate 附证（AcceptanceCertificate.kappa_lower） |
 | 阴性对照分级 | 赋值级（给出具体反例赋值）／timeout 级（Z3/Why3 只报 cannot prove 或 timeout） |
 
-## 2. 本轮口径变更（2026-12-10 → 2026-12-12）
+## 2. 口径变更
+
+### 2026-12-10 → 2026-12-12
 
 `default_krawczyk_backend` 由 `Naive` 改为 `Affine`。上一版文档中「仿射为 advisory-only、不进入判决链」的表述随之作废：仿射现在默认参与判决，但仍受两条硬约束——(a) 只有在 `hull_safe` 通过（仿射包围不越出 naive sound hull）时才采用；(b) 证书重放固定为 naive，仿射判定与 naive 重放不一致时以 naive 为准。因此「默认仿射」不等于「仿射说了算」。
 
 同时，`hull_safe` 作为独立证明包纳入形式化验证（见 §4），使「仿射不得裁真」由测试断言上升为可证明命题。
+
+### 2026-12-12 → 2026-12-15
+
+审计新增接受侧 κ 下界附证行（`KappaLowerCertificate`，30/30 重放一致、缺失 0）；旧「κ 严格下界（advisory-only，拒绝路径=0）」标题更新为「κ 严格下界（拒绝侧无证书；接受侧仅附证）」。新快照第 44 行插入一行，其后行号整体 +1，本版已按 `audit/snapshots/snapshot-2026-12-15.txt` 同步全部锚点。
 
 ## 3. 机器生成审计表
 
@@ -40,7 +46,7 @@
 | 近真档误杀 | 0/70 | 37 |
 | 中间档台账 / 违例 | 50/50 / 0 | 38 |
 
-按档位汇总（`failure-mode-band`）：`band=obvious` total=70、rejected=70；`band=near` total=70、accepted=70、avg_inflation=34.37143、bound_ratio_median=1.0034926；`band=middle` total=70、accepted=50、notver=20、avg_inflation=99.6（快照行 22–24，成本与松紧行 76–77）。
+按档位汇总（`failure-mode-band`）：`band=obvious` total=70、rejected=70；`band=near` total=70、accepted=70、avg_inflation=34.37143、bound_ratio_median=1.0034926；`band=middle` total=70、accepted=50、notver=20、avg_inflation=99.6（快照行 22–24，成本与松紧行 77–78）。
 
 ### 板块 2 证书完整性
 
@@ -50,16 +56,17 @@
 | 接受证书（Acceptance）复核 | 120/120；缺失 0 | 41 |
 | Newton 盒排除 witness 复核 | 42/42 | 40 |
 | κ 上界带证接受（KBoundEnclosure） | 接受证书 30/30；κ-bound 30/30；naive 一致 30/30；以 naive 为准降级 0 | 43 |
-| κ 严格下界（advisory-only） | 终态 0/30；advice 30/30；`certificate=None` 30/30 | 42 |
+| κ 下界附证（KappaLowerCertificate） | 接受证书 kappa_lower 30/30；重放一致 30/30；缺失 0 | 44 |
+| κ 严格下界（拒绝侧无证书；接受侧仅附证） | 终态 0/30；advice 30/30；`certificate=None` 30/30 | 42 |
 
 ### 板块 3 核心不变量（铁律）
 
 | 指标 | 实测 | 快照行 |
 | --- | --- | ---: |
-| `unproven_terminal` | 0/480（必须为 0） | 48 |
-| `misaligned_paths` | 0/480（必须为 0） | 49 |
-| 恶意供盒 × 近真候选 | 240 例，误杀 0 | 50 |
-| 调用方对抗语料 | 240 例，`false_kills=0`，`replayable_assignments=240` | 51 |
+| `unproven_terminal` | 0/480（必须为 0） | 49 |
+| `misaligned_paths` | 0/480（必须为 0） | 50 |
+| 恶意供盒 × 近真候选 | 240 例，误杀 0 | 51 |
+| 调用方对抗语料 | 240 例，`false_kills=0`，`replayable_assignments=240` | 52 |
 
 `unproven_terminal` 与 `misaligned_paths` 的分母是 judgment 的 480 例固定语料（无 RNG 种子）。任一项不为 0 即表示「判决即证明」契约被破坏。
 
@@ -67,28 +74,28 @@
 
 | 篡改对象 | 例数 | 放行 | 快照行 |
 | --- | ---: | ---: | ---: |
-| 接受证书字段 / 端点 / 阈值 / 候选 | 500 | 0 | 55 |
-| 后端标签 + 膨胀元数据 | 140 | 0 | 56 |
-| 矛盾证书盒 / K / 逆矩阵 | 120 | 0 | 57 |
-| 合计 | 760 | 0 | 55–57 求和 |
+| 接受证书字段 / 端点 / 阈值 / 候选 | 500 | 0 | 56 |
+| 后端标签 + 膨胀元数据 | 140 | 0 | 57 |
+| 矛盾证书盒 / K / 逆矩阵 | 120 | 0 | 58 |
+| 合计 | 760 | 0 | 56–58 求和 |
 
 ### 板块 5 仿射后端与数值稳健性
 
 | 指标 | 实测 | 快照行 |
 | --- | --- | ---: |
-| 仿射 product 命中 | 10000000/0 | 58 |
-| 仿射 power 命中 | 100000/0 | 58 |
-| 结构样本数 | structures 1000/200 | 58 |
-| `fallback_active` | 1779（product 795 + power 984） | 52、59 |
-| `safe_hull_fallback` | true | 59 |
-| `raw_width_misses` | 6/200 | 59、64 |
-| `max_relative_excess` | 4.382689724109682e-7 | 59、64 |
-| `median_ratio`（链式仿射/朴素宽度比） | 0.7103449858466834 | 64、78 |
-| 残差余量（`B6 seed=2026120907`） | `undercounts=0`；`margin_violations=0`；`explicit_margin_cases=145`；`unrounded_undercounts=513`；`explicit=true`；`checked=145`；`skipped_fallback_hulls=855`；`independent_checked=1000` | 60 |
-| WP-3 残差余量配套负对照（`seed=2026121101`） | 证据位置：`rejection_regression_test.mbt` / `affine_residual_margin_test.mbt`；与残差余量共享第 60 行锚点 | 60 |
-| 区间核边界穷举 | checked=23；violations=0 | 62 |
-| B5 旧命中回归 | `outside=false`；`permanent_fixture=true`；seed=2026128713 sample=14695 | 63 |
-| 见证语料仿射/朴素宽度比中位数 | 0.999996643360193 | 79 |
+| 仿射 product 命中 | 10000000/0 | 59 |
+| 仿射 power 命中 | 100000/0 | 59 |
+| 结构样本数 | structures 1000/200 | 59 |
+| `fallback_active` | 1779（product 795 + power 984） | 52、60 |
+| `safe_hull_fallback` | true | 60 |
+| `raw_width_misses` | 6/200 | 60、65 |
+| `max_relative_excess` | 4.382689724109682e-7 | 60、65 |
+| `median_ratio`（链式仿射/朴素宽度比） | 0.7103449858466834 | 65、79 |
+| 残差余量（`B6 seed=2026120907`） | `undercounts=0`；`margin_violations=0`；`explicit_margin_cases=145`；`unrounded_undercounts=513`；`explicit=true`；`checked=145`；`skipped_fallback_hulls=855`；`independent_checked=1000` | 61 |
+| WP-3 残差余量配套负对照（`seed=2026121101`） | 证据位置：`rejection_regression_test.mbt` / `affine_residual_margin_test.mbt`；与残差余量共享第 61 行锚点 | 61 |
+| 区间核边界穷举 | checked=23；violations=0 | 63 |
+| B5 旧命中回归 | `outside=false`；`permanent_fixture=true`；seed=2026128713 sample=14695 | 64 |
+| 见证语料仿射/朴素宽度比中位数 | 0.999996643360193 | 80 |
 
 ### 板块 6 中间档台账（50 条）
 
@@ -153,31 +160,31 @@ threshold 恒为 `0.0001`；`certified_upper` 一律不小于 `true_error`，且
 
 | 包 | goals | 快照行 |
 | --- | ---: | ---: |
-| `src/radius` | 8 | 65 |
-| `src/add_abs` | 1 | 66 |
-| `src/add_box` | 2 | 67 |
-| `src/mul_abs` | 2 | 68 |
-| `src/mul_box` | 2 | 69 |
-| `src/mul_direct_2sym` | 2 | 70 |
-| `src/hull_safe` | 2 | 71 |
-| `src/residual_margin` | 2 | 72 |
-| 合计 | 21 | 73 |
+| `src/radius` | 8 | 66 |
+| `src/add_abs` | 1 | 67 |
+| `src/add_box` | 2 | 68 |
+| `src/mul_abs` | 2 | 69 |
+| `src/mul_box` | 2 | 70 |
+| `src/mul_direct_2sym` | 2 | 71 |
+| `src/hull_safe` | 2 | 72 |
+| `src/residual_margin` | 2 | 73 |
+| 合计 | 21 | 74 |
 
-- 负对照：7 条全部 `cannot prove`，属 **timeout 级**；赋值级重放 7/7（快照行 74）。
-- `lim_shared_2sym` 超时归档：0/2 proved（timeout 级）；一符号收缩重试 `lim_shared_1sym` 2/2 proved（快照行 75）。
+- 负对照：7 条全部 `cannot prove`，属 **timeout 级**；赋值级重放 7/7（快照行 75）。
+- `lim_shared_2sym` 超时归档：0/2 proved（timeout 级）；一符号收缩重试 `lim_shared_1sym` 2/2 proved（快照行 76）。
 - 形式化对象是无舍入、有界维度的整数骨架；生产 Float/IEEE-754 实现（含 `next_up`/`next_down` 舍入路径）不在证明范围内，由采样语料与审计计数覆盖，模型与实现的对应关系列为后续工作。
 
 ## 5. 已知边界
 
 1. 溢出、NaN、空区间一律失败关闭，不静默传播。
 2. 默认后端为 `Affine`，但结果仍受 naive sound hull 回退与 naive 重放权威约束；两者不一致时以 naive 为准。
-3. κ 严格下界仍无终态证书（`certificate=None` 30/30），只提供 advice。
+3. κ 严格下界：拒绝侧不签发终态证书（`certificate=None` 30/30，只进 advice）；接受侧仅以 KappaLowerCertificate 附证（30/30 重放一致，缺失 0），不触发 Rejected。
 4. 形式化对象是整数骨架，与 Float 实现的对应关系为后续工作。
 5. Z3 负对照只到 timeout 级（`cannot prove`），不构成「命题为假」的构造性证据；构造性证据由赋值级重放（7/7）承担。
 
 ## 6. 复现附录 A–G
 
-锚点原文均引自 `audit/snapshots/snapshot-2026-12-12.txt` 对应行的「生成命令/种子」列。
+锚点原文均引自 `audit/snapshots/snapshot-2026-12-15.txt` 对应行的「生成命令/种子」列。
 
 **A. 审计主表 / 失败模式 / 中间档台账**
 
@@ -239,10 +246,10 @@ moon prove src/radius --why3-config why3.conf
 
 其余 7 包同形：`add_abs`、`add_box`、`mul_abs`、`mul_box`、`mul_direct_2sym`、`hull_safe`、`residual_margin`；负对照为 `src/neg_*`。
 
-## 附：定稿前需复核项（已全部闭环，2026-12-12）
+## 附：定稿前需复核项（已全部闭环，2026-12-15）
 
-1. **已逐项复核**：快照行 43、行 60、行 65–73 共 **21 个字段**与快照原文逐字段比对，全部一致。行 60 尾部 `checked=145`、`skipped_fallback_hulls=855`、`independent_checked=1000` 已补入板块 5。
-2. **第 60 行已补全**：完整字段取自 `Get-Content audit\snapshots\snapshot-2026-12-12.txt | Select-Object -Index 59`，8 个 key=value 全齐，无截断。
-3. **第 32 行标签已修**：生成器改为单一常量 `audit_baseline_date = "2026-12-12"`（`src/verification/audit_master_test.mbt`），快照重生成后第 32 行为 `snapshot | 2026-12-12`；除该行外与旧快照零差异。
-4. **两个指标确认不存在**：`Select-String -Pattern 'coverage\|accept'` 与 `-Pattern 'affine-exclusive'` 对快照均零命中；单词 `coverage` 有 3 处命中（行 40/42/43），均位于「证据位置」列的 `certificate_coverage_test.mbt` 文件名中，非指标键。申报书未引用这两指标，故不补。
-5. **幂等性已实测**：连续两跑 `audit_master_test`，`Compare-Object` 零输出，135 行逐行一致。
+1. **已逐项复核**：快照行 43、行 61、行 66–74 共 **21 个字段**与快照原文逐字段比对，全部一致。行 61 尾部 `checked=145`、`skipped_fallback_hulls=855`、`independent_checked=1000` 已补入板块 5。
+2. **第 61 行已补全**：完整字段取自 `Get-Content audit\snapshots\snapshot-2026-12-15.txt | Select-Object -Index 60`，8 个 key=value 全齐，无截断。
+3. **第 32 行标签已修**：生成器改为单一常量 `audit_baseline_date = "2026-12-15"`（`src/verification/audit_master_test.mbt`），快照重生成后第 32 行为 `snapshot | 2026-12-15`；与 `snapshot-2026-12-12.txt` 相比仅三处差异（第 32 行日期、第 42 行标题、第 44 行新增行）。
+4. **两个指标确认不存在**：`Select-String -Pattern 'coverage\|accept'` 与 `-Pattern 'affine-exclusive'` 对快照均零命中；单词 `coverage` 有 4 处命中（行 40/42/43/44），均位于「证据位置」列的 `certificate_coverage_test.mbt` 文件名中，非指标键。申报书未引用这两指标，故不补。
+5. **幂等性已实测**：连续两跑 `audit_master_test`，`Compare-Object` 零输出，136 行逐行一致。

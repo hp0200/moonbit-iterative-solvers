@@ -21,6 +21,9 @@ priv struct AuditKappaAcceptanceSummary {
   kappa_bound_certified : Int32
   naive_consistent : Int32
   naive_priority_downgrades : Int32
+  kappa_lower_some : Int32
+  kappa_lower_replay_ok : Int32
+  kappa_lower_none : Int32
 }
 
 ///|
@@ -252,6 +255,9 @@ fn audit_run_kappa_acceptance() -> AuditKappaAcceptanceSummary {
   let mut kappa_bound_certified : Int32 = 0
   let mut naive_consistent : Int32 = 0
   let mut naive_priority_downgrades : Int32 = 0
+  let mut kappa_lower_some : Int32 = 0
+  let mut kappa_lower_replay_ok : Int32 = 0
+  let mut kappa_lower_none : Int32 = 0
   for _case_index = 0; _case_index < 30; _case_index = _case_index + 1 {
     let scale : Float = 1.0e-4
     let matrix : Array[Array[Float]] = [[1.0, 0.0], [0.0, scale]]
@@ -294,6 +300,17 @@ fn audit_run_kappa_acceptance() -> AuditKappaAcceptanceSummary {
             }
             Option::None => ()
           }
+          match value.kappa_lower {
+            Option::Some(kappa_lower_cert) => {
+              kappa_lower_some = kappa_lower_some + 1
+              if @verification.verify_kappa_lower_certificate(
+                  kappa_lower_cert, matrix, rhs, exact,
+                ) {
+                kappa_lower_replay_ok = kappa_lower_replay_ok + 1
+              }
+            }
+            Option::None => kappa_lower_none = kappa_lower_none + 1
+          }
         }
         Option::Some(_) => certified = certified + 1
         Option::None => ()
@@ -320,6 +337,9 @@ fn audit_run_kappa_acceptance() -> AuditKappaAcceptanceSummary {
     kappa_bound_certified,
     naive_consistent,
     naive_priority_downgrades,
+    kappa_lower_some,
+    kappa_lower_replay_ok,
+    kappa_lower_none,
   }
 }
 
@@ -418,7 +438,7 @@ fn audit_run_contradiction_forgery() -> (Int32, Int32) {
 ///|
 /// 审计基线日期：须随 `audit/snapshots/snapshot-<日期>.txt` 重新生成同步更新。
 /// 生成器读不到快照文件名，故集中为此单一常量；换快照时只改这一处。
-let audit_baseline_date : String = "2026-12-12"
+let audit_baseline_date : String = "2026-12-15"
 
 ///|
 fn audit_master_result() -> AuditMasterResult {
@@ -580,10 +600,13 @@ fn audit_master_result() -> AuditMasterResult {
     "| 证书 | 接受 Acceptance 复核 | \{accepted_certified.to_string()}/\{accepted_total.to_string()}；缺失 \{accepted_missing.to_string()} | \{audit_cmd}；seeds 0..9 per mode/band | failure_mode_test.mbt |\n",
   )
   rows.push(
-    "| 附注 | κ 严格下界（advisory-only，拒绝路径=0） | 终态 \{kappa_reject.terminal.to_string()}/\{kappa_reject.total.to_string()}；advice \{kappa_reject.advised.to_string()}/\{kappa_reject.total.to_string()}；certificate=None \{kappa_reject.certificate_none.to_string()}/\{kappa_reject.total.to_string()} | \{audit_cmd}；固定构造审计（无 RNG 种子） | certificate_coverage_test.mbt / audit_master_test.mbt |\n",
+    "| 附注 | κ 严格下界（拒绝侧无证书；接受侧仅附证） | 终态 \{kappa_reject.terminal.to_string()}/\{kappa_reject.total.to_string()}；advice \{kappa_reject.advised.to_string()}/\{kappa_reject.total.to_string()}；certificate=None \{kappa_reject.certificate_none.to_string()}/\{kappa_reject.total.to_string()} | \{audit_cmd}；固定构造审计（无 RNG 种子） | certificate_coverage_test.mbt / audit_master_test.mbt |\n",
   )
   rows.push(
     "| 证书 | κ 上界带证接受（KBoundEnclosure） | 接受证书 \{kappa_accept.certified.to_string()}/\{kappa_accept.total.to_string()}；κ-bound \{kappa_accept.kappa_bound_certified.to_string()}/\{kappa_accept.total.to_string()}；naive 一致 \{kappa_accept.naive_consistent.to_string()}/\{kappa_accept.total.to_string()}；以 naive 为准降级 \{kappa_accept.naive_priority_downgrades.to_string()} | \{audit_cmd}；固定构造审计（无 RNG 种子） | certificate_coverage_test.mbt / audit_master_test.mbt |\n",
+  )
+  rows.push(
+    "| 证书 | κ 下界附证（KappaLowerCertificate） | 接受证书 kappa_lower \{kappa_accept.kappa_lower_some.to_string()}/\{kappa_accept.total.to_string()}；重放一致 \{kappa_accept.kappa_lower_replay_ok.to_string()}/\{kappa_accept.total.to_string()}；缺失 \{kappa_accept.kappa_lower_none.to_string()} | \{audit_cmd}；固定构造审计（无 RNG 种子） | certificate_coverage_test.mbt / audit_master_test.mbt |\n",
   )
   rows.push(
     "| κ 边界穷举 | κ̄=0/有限/±inf/nan；Neumann 不收敛；逆算子奇异；溢出 | checked=\{kappa_boundary.checked.to_string()}；violations=\{kappa_boundary.violations.to_string()} | \{audit_cmd} 或 `moon test src/verification/kappa_boundary_test.mbt --no-parallelize --filter 'WP-I kappa boundary*'` | kappa_boundary_test.mbt |\n",
@@ -757,6 +780,9 @@ test "audit master emits the complete evidence table" {
   )
   assert_eq(result.kappa_accept.naive_consistent, result.kappa_accept.total)
   assert_eq(result.kappa_accept.naive_priority_downgrades, 0)
+  assert_eq(result.kappa_accept.kappa_lower_some, result.kappa_accept.total)
+  assert_eq(result.kappa_accept.kappa_lower_replay_ok, result.kappa_accept.total)
+  assert_eq(result.kappa_accept.kappa_lower_none, 0)
   assert_eq(result.kappa_reject.terminal, 0)
   assert_eq(result.kappa_reject.advised, result.kappa_reject.total)
   assert_eq(result.kappa_reject.certificate_none, result.kappa_reject.total)
@@ -837,11 +863,14 @@ test "audit table rows carry replay commands and are idempotent" {
   assert_true(report.contains("| 语料族 | 相关符号"))
   assert_true(
     report.contains(
-      "| 附注 | κ 严格下界（advisory-only，拒绝路径=0）",
+      "| 附注 | κ 严格下界（拒绝侧无证书；接受侧仅附证）",
     ),
   )
   assert_true(
     report.contains("| 证书 | κ 上界带证接受（KBoundEnclosure）"),
+  )
+  assert_true(
+    report.contains("| 证书 | κ 下界附证（KappaLowerCertificate）"),
   )
   assert_true(report.contains("| κ 边界穷举 |"))
   assert_true(report.contains("| κ 负对照 |"))
