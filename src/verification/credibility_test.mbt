@@ -146,7 +146,7 @@ test "interval newton box contradiction is advice rather than rejection" {
 // Neumann 上界给出 kappa_upper = ||A||_inf ||R||_inf = 1e4，矩阵病态但收缩条件成立。
 // 候选 x_hat = (0.1, 1e-4) 的残差约为 0.1；免 kappa 前置门得到 d_lower ≈ 0.1，
 // 不超过阈值 0.2，因此继续进入第二道 kappa 下界。严格相对误差下界约为
-// ||r|| / (kappa_upper ||b||) ≈ 10，高于阈值 0.2；κ 链证书尚未实现，故只能
+// ||r|| / (kappa_upper ||b||) ≈ 10，高于阈值 0.2；拒绝侧不签发 κ 下界证书，故只能
 // 作为 advice，不能形成终态拒绝。
 // 期望路径：StrictKappaUpper -> NotVerifiable + advice。
 test "strict kappa rejection is downgraded to advice" {
@@ -186,7 +186,7 @@ test "strict kappa rejection is downgraded to advice" {
   assert_true(report.certificate is None)
   match report.advice {
     Some(value) =>
-      assert_true(value.message.contains("κ 链证书尚未实现"))
+      assert_true(value.message.contains("拒绝侧不签发 κ 下界证书"))
     None => abort("the downgraded kappa rejection must keep advice")
   }
 }
@@ -194,7 +194,7 @@ test "strict kappa rejection is downgraded to advice" {
 ///|
 // 数学依据：与上一测试相同，A R = I，因此 Neumann 严格上界可用且 kappa_upper ≈ 1e4。
 // 精确解 x = (1, 1) 的数学残差为零；区间向外舍入只产生机器 epsilon 量级的残差，
-// 乘上 kappa_upper 后仍小于 1e-2。κ 链证书尚未实现，故该上界也仅作 advice；
+// 乘上 kappa_upper 后仍小于 1e-2。κ 上界仅作 KBoundEnclosure 证据嵌入接受证书，故该上界也仅作 advice；
 // 后续膨胀可能另行签发候选包围证书。
 test "kappa acceptance advice cannot bypass the final enclosure proof" {
   let matrix : Array[Array[Float]] = [[1.0, 0.0], [0.0, 1.0e-4]]

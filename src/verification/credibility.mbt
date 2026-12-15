@@ -561,7 +561,7 @@ fn kappa_lower_advisory_only(
   threshold : Float,
   kappa_upper : Float,
 ) -> JudgmentAdvice {
-  let message = "κ 严格相对误差下界 \{lower.to_string()} 超过阈值 \{threshold.to_string()}（kappa_upper = \{kappa_upper.to_string()}）。advisory-only 屏障：κ 链证书尚未实现，该下界只能进入 advice，类型上不可达 Rejected；不构成终态判决。"
+  let message = "κ 严格相对误差下界 \{lower.to_string()} 超过阈值 \{threshold.to_string()}（kappa_upper = \{kappa_upper.to_string()}）。拒绝侧不签发 κ 下界证书：该下界只能进入 advice，类型上不可达 Rejected；接受侧的 κ 下界仅作为 KappaLowerCertificate 附证（AcceptanceCertificate.kappa_lower）；不构成终态判决。"
   JudgmentAdvice::new(message, VerificationMethod::StrictKappaUpper)
 }
 
