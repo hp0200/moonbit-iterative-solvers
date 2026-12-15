@@ -82,21 +82,22 @@ function Assert-NoForbiddenShell {
 $audit = Read-Required $auditPath
 $auditLines = Get-Content -LiteralPath $auditPath
 $auditAnchors = @(
-  @{ Line = 116; Needle = "κ 严格下界（advisory-only，拒绝路径=0）" },
-  @{ Line = 117; Needle = "κ 上界带证接受（KBoundEnclosure）" },
-  @{ Line = 118; Needle = "checked=8；violations=0" },
-  @{ Line = 119; Needle = "4/4（乘积溢出/贴边、Neumann 不收敛、逆算子奇异、κ 下界误用）" },
-  @{ Line = 120; Needle = "samples=240；invalid=160；invalid_certificates=0；unsafe_accepts=0" },
-  @{ Line = 121; Needle = "seed=2026121002 index=0" },
-  @{ Line = 122; Needle = "unproven_terminal | 0/480" },
-  @{ Line = 123; Needle = "misaligned_paths | 0/480" },
-  @{ Line = 124; Needle = "恶意供盒 × 近真候选 | malicious_box | 240 / 误杀 0" },
-  @{ Line = 126; Needle = "语料族 | 相关符号" },
-  @{ Line = 132; Needle = "仿射有效性 | product / power 命中" },
-  @{ Line = 133; Needle = "clip 退化" },
-  @{ Line = 134; Needle = "残差余量 | undercounts" },
-  @{ Line = 137; Needle = "B5 旧命中回归 | frozen_outside=false" },
-  @{ Line = 147; Needle = "形式化 | 合计 | 21 goals proved" }
+  @{ Line = 58; Needle = "| κ 上界带证接受（KBoundEnclosure） | 接受证书 30/30；κ-bound 30/30；naive 一致 30/30；以 naive 为准降级 0 | 43 |" },
+  @{ Line = 59; Needle = "| κ 下界附证（KappaLowerCertificate） | 接受证书 kappa_lower 30/30；重放一致 30/30；缺失 0 | 44 |" },
+  @{ Line = 60; Needle = '| κ 严格下界（拒绝侧无证书；接受侧仅附证） | 终态 0/30；advice 30/30；`certificate=None` 30/30 | 42 |' },
+  @{ Line = 66; Needle = '| `unproven_terminal` | 0/480（必须为 0） | 49 |' },
+  @{ Line = 67; Needle = '| `misaligned_paths` | 0/480（必须为 0） | 50 |' },
+  @{ Line = 68; Needle = "| 恶意供盒 × 近真候选 | 240 例，误杀 0 | 51 |" },
+  @{ Line = 69; Needle = '| 调用方对抗语料 | 240 例，`false_kills=0`，`replayable_assignments=240` | 52 |' },
+  @{ Line = 86; Needle = "| 仿射 product 命中 | 10000000/0 | 59 |" },
+  @{ Line = 87; Needle = "| 仿射 power 命中 | 100000/0 | 59 |" },
+  @{ Line = 89; Needle = '| `fallback_active` | 1779（product 795 + power 984） | 52、60 |' },
+  @{ Line = 94; Needle = '| 残差余量（`B6 seed=2026120907`） | `undercounts=0`；`margin_violations=0`' },
+  @{ Line = 96; Needle = "| 区间核边界穷举 | checked=23；violations=0 | 63 |" },
+  @{ Line = 97; Needle = '| B5 旧命中回归 | `outside=false`；`permanent_fixture=true`；seed=2026128713 sample=14695 | 64 |' },
+  @{ Line = 98; Needle = "| 见证语料仿射/朴素宽度比中位数 | 0.999996643360193 | 80 |" },
+  @{ Line = 163; Needle = '| `src/radius` | 8 | 66 |' },
+  @{ Line = 171; Needle = "| 合计 | 21 | 74 |" }
 )
 
 foreach ($anchor in $auditAnchors) {
@@ -176,50 +177,45 @@ function Test-Adr {
 
 function Test-Readme {
   $readme = Read-Required $readmePath
-  $sectionStart = $readme.IndexOf("## 三条机器可查性质")
-  $motivationStart = $readme.IndexOf("## 动机")
+  $sectionStart = $readme.IndexOf("## 三条承重性质")
+  $motivationStart = $readme.IndexOf("## 为什么需要它")
   if ($sectionStart -lt 0 -or $motivationStart -lt 0 -or $sectionStart -gt $motivationStart) {
     throw "CLAIM-ANCHOR RED: README machine-properties section is missing or not at the top"
   }
   $section = $readme.Substring($sectionStart, $motivationStart - $sectionStart)
-  $sec1 = Get-Section $section "### 1. 判决即证明" "### 2. 包围有效性"
-  $sec2 = Get-Section $section "### 2. 包围有效性" "### 3. 残差有显式余量"
-  $sec3 = Get-Section $section "### 3. 残差有显式余量" "### 边界"
-  Assert-Contains $sec1 "unproven_terminal=0 / misaligned_paths=0（cases=480）" "readme property 1"
-  Assert-Contains $sec1 "Proof" "readme property 1 proof"
-  Assert-Contains $sec1 "NotVerifiable" "readme property 1 not-verifiable"
-  Assert-Contains $sec2 "10,500,000" "readme property 2 total"
-  Assert-Contains $sec2 "product 10,000,000/0" "readme property 2 product"
-  Assert-Contains $sec2 "power 100,000/0" "readme property 2 power"
-  Assert-Contains $sec2 "fallback_active=1779" "readme property 2 fallback"
-  Assert-Contains $sec2 "B5 frozen_outside=false" "readme property 2 b5"
-  Assert-Contains $sec3 "(1+ε)" "readme property 3 margin"
-  Assert-Contains $sec3 "γ_n" "readme property 3 gamma"
-  Assert-Contains $sec3 "B6 checked=145" "readme property 3 b6"
-  Assert-Contains $sec3 "checked=1000" "readme property 3 wp3"
-  Assert-Contains $sec3 "unrounded_undercounts=513" "readme property 3 undercount"
-  Assert-Contains $sec3 "margin_violations=0" "readme property 3 violations"
-  Assert-Contains $sec3 "explicit=true" "readme property 3 explicit"
-  foreach ($part in @($sec1, $sec2, $sec3)) {
-    Assert-ReplayableSection $part "readme property"
-    Assert-Contains $part "docs/audit-report.md:" "readme property audit row"
-    Assert-Contains $part "审计锚点" "readme property audit anchor"
-  }
-  Assert-Contains $sec1 "src/verification/judgment_test.mbt" "readme property 1 command"
-  Assert-Contains $sec2 "src/verification/affine_adversarial_test.mbt" "readme property 2 aa command"
-  Assert-Contains $sec2 "src/verification/rejection_regression_test.mbt" "readme property 2 b5 command"
-  Assert-Contains $sec3 "src/verification/rejection_regression_test.mbt" "readme property 3 b6 command"
-  Assert-Contains $sec3 "src/verification/affine_residual_margin_test.mbt" "readme property 3 wp3 command"
-  foreach ($line in @(":116", ":117", ":118", ":119", ":120", ":121", ":122", ":123", ":124", ":126", ":132", ":133", ":134", ":137", ":147")) {
-    Assert-Contains $section ("docs/audit-report.md" + $line) "readme audit row"
-  }
-  Assert-Contains $section "Z3 5.5.0" "readme formal boundary"
-  Assert-Contains $section "certificate=None" "readme kappa lower boundary"
-  Assert-Contains $section "κ 上界已带证 / κ 下界仍 advisory-only" "readme kappa P5 boundary"
-  Assert-Contains $section "KBoundEnclosure" "readme kappa upper certificate"
-  Assert-Contains $section "advisory-only" "readme affine boundary"
-  Assert-Contains $section "naive 重放" "readme naive replay boundary"
+  Assert-Contains $section "unproven_terminal = 0/480" "readme property 1 unproven"
+  Assert-Contains $section "misaligned_paths = 0/480" "readme property 1 misaligned"
+  Assert-Contains $section "Proven(Proof)" "readme property 1 proof"
+  Assert-Contains $section "NotVerifiable(advice)" "readme property 1 not-verifiable"
+  Assert-Contains $section "10000000/0" "readme property 2 product"
+  Assert-Contains $section "100000/0" "readme property 2 power"
+  Assert-Contains $section "fallback_active = 1779" "readme property 2 fallback"
+  Assert-Contains $section "outside = false" "readme property 2 b5"
+  Assert-Contains $section "hull_safe" "readme property 2 hull safe"
+  Assert-Contains $section "证书重放固定 naive" "readme property 2 naive replay"
+  Assert-Contains $section "(1+ε)" "readme property 3 margin"
+  Assert-Contains $section "γ_n" "readme property 3 gamma"
+  Assert-Contains $section "undercounts = 0" "readme property 3 undercount"
+  Assert-Contains $section "margin_violations = 0" "readme property 3 violations"
+  Assert-Contains $section "explicit_margin_cases = 145" "readme property 3 explicit cases"
+  Assert-Contains $section "unrounded_undercounts = 513" "readme property 3 unrounded"
+  Assert-Contains $section "moon test" "readme property replay command"
+  Assert-Contains $section "src/verification/audit_master_test.mbt" "readme property replay target"
+  Assert-Contains $section "docs/audit-report.md" "readme property audit row"
+  Assert-Contains $section "审计锚点" "readme property audit anchor"
+  Assert-Contains $section "§6「复现附录 A–G」" "readme property audit appendix"
   Assert-NoForbiddenShell $section "readme"
+  $boundary = Get-Section $readme "## 已知边界与如实声明" "## 文档索引"
+  Assert-Contains $boundary "KBoundEnclosureCertificate" "readme kappa upper certificate"
+  Assert-Contains $boundary "KappaLowerCertificate" "readme kappa lower certificate"
+  Assert-Contains $boundary "hull_safe" "readme affine boundary"
+  Assert-Contains $boundary "naive 接受重放" "readme naive replay boundary"
+  Assert-Contains $boundary "next_up_bridge" "readme formal bridge boundary"
+  Assert-Contains $boundary "Windows 本地" "readme windows boundary"
+  Assert-Contains $boundary "lim_shared_2sym" "readme lim shared boundary"
+  Assert-Contains $readme "formal-verify" "readme formal-verify job"
+  Assert-Contains $readme "z3-5.5.0" "readme z3 release"
+  Assert-NoForbiddenShell $boundary "readme boundary"
   Write-Output "CLAIM-ANCHOR README PASS"
 }
 
@@ -232,23 +228,24 @@ function Test-Claims {
     Assert-Contains $part "驳回要点" "claim denial quote"
     Assert-Contains $part "机器事实" "claim machine fact"
     Assert-Contains $part "审计表" "claim audit row"
-    Assert-Contains $part "docs/audit-report.md:" "claim audit line"
+    Assert-Contains $part "docs/audit-report.md" "claim audit line"
     Assert-ReplayableSection $part "claim"
     Assert-Contains $part "剩余边界" "claim remaining boundary"
   }
   Assert-Contains $c1 "10,500,000" "claim affine total"
   Assert-Contains $c1 "0 命中" "claim affine zero hits"
-  Assert-Contains $c1 "advisory-only" "claim affine boundary"
-  Assert-Contains $c1 "naive 重放" "claim naive replay"
+  Assert-Contains $c1 "hull_safe" "claim affine boundary"
+  Assert-Contains $c1 "证书重放固定 naive" "claim naive replay"
   Assert-Contains $c2 "B6 checked=145" "claim residual checked"
   Assert-Contains $c2 "unrounded_undercounts=513" "claim residual undercount"
   Assert-Contains $c2 "explicit=true" "claim residual explicit"
   Assert-Contains $c3 "unproven_terminal=0" "claim unproven"
   Assert-Contains $c3 "misaligned_paths=0" "claim misaligned"
   Assert-Contains $c3 "cases=480" "claim cases"
-  Assert-Contains $c3 "certificate=None" "claim kappa lower boundary"
-  Assert-Contains $c3 "κ 上界已带证 / κ 下界仍 advisory-only" "claim kappa P5 boundary"
+  Assert-Contains $c3 "拒绝侧零改动" "claim kappa lower boundary"
+  Assert-Contains $c3 "κ 上界带证；κ 下界只附证、不触发拒绝" "claim kappa P5 boundary"
   Assert-Contains $c3 "KBoundEnclosure" "claim kappa upper certificate"
+  Assert-Contains $c3 "KappaLowerCertificate" "claim kappa lower certificate"
   foreach ($seed in @("2026120905", "2026121001", "2026121002", "2026128713", "2026120907", "2026121101")) {
     Assert-Contains $claims $seed "claim seed"
   }
