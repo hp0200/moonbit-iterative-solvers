@@ -35,6 +35,20 @@ priv struct AuditKappaRejectionSummary {
 }
 
 ///|
+priv struct AuditAffineEvidenceSummary {
+  issued : Int32
+  with_affine_evidence : Int32
+  evidence_missing : Int32
+  verified : Int32
+  affine_naive_consistent : Int32
+  affine_naive_mismatch : Int32
+  affine_strictly_narrower : Int32
+  rejected : Int32
+  negative_checked : Int32
+  negative_accepted : Int32
+}
+
+///|
 priv struct AuditProofPackage {
   package_name : String
   goals : Array[String]
@@ -64,6 +78,7 @@ priv struct AuditMasterResult {
   kappa_negative_total : Int32
   kappa_negative_replayable : Int32
   kappa_corpus : CorpusKappaSummary
+  affine_evidence : AuditAffineEvidenceSummary
   acceptance_forgery_pass : Int32
   metadata_pass : Int32
   contradiction_forgery_pass : Int32
@@ -460,6 +475,7 @@ fn audit_master_result() -> AuditMasterResult {
     }
   }
   let kappa_corpus = corpus_kappa_singular(2026121002, 240)
+  let affine_evidence = audit_run_affine_evidence()
   let (acceptance_forgery_checked, acceptance_forgery_pass) = audit_run_acceptance_forgery()
   let (contradiction_forgery_checked, contradiction_forgery_pass) = audit_run_contradiction_forgery()
   let chain = ac_run_chain_corpus(false)
@@ -609,6 +625,9 @@ fn audit_master_result() -> AuditMasterResult {
     "| 证书 | κ 下界附证（KappaLowerCertificate） | 接受证书 kappa_lower \{kappa_accept.kappa_lower_some.to_string()}/\{kappa_accept.total.to_string()}；重放一致 \{kappa_accept.kappa_lower_replay_ok.to_string()}/\{kappa_accept.total.to_string()}；缺失 \{kappa_accept.kappa_lower_none.to_string()} | \{audit_cmd}；固定构造审计（无 RNG 种子） | certificate_coverage_test.mbt / audit_master_test.mbt |\n",
   )
   rows.push(
+    "| 证书 | 仿射带证对账（hull_safe） | 签发 \{affine_evidence.issued.to_string()}/27；附证 \{affine_evidence.with_affine_evidence.to_string()}/27；缺失 \{affine_evidence.evidence_missing.to_string()}；重放 \{affine_evidence.verified.to_string()}/27；naive 一致 \{affine_evidence.affine_naive_consistent.to_string()}/27；收紧 \{affine_evidence.affine_strictly_narrower.to_string()}/27；拒绝 \{affine_evidence.rejected.to_string()}；负对照 \{affine_evidence.negative_checked.to_string()}/\{affine_evidence.negative_checked.to_string()} 拒 | `moon test src/verification/affine_certificate_backend_test.mbt --no-parallelize`；固定构造审计（无 RNG 种子） | affine_certificate_backend_test.mbt / audit_master_test.mbt |\n",
+  )
+  rows.push(
     "| κ 边界穷举 | κ̄=0/有限/±inf/nan；Neumann 不收敛；逆算子奇异；溢出 | checked=\{kappa_boundary.checked.to_string()}；violations=\{kappa_boundary.violations.to_string()} | \{audit_cmd} 或 `moon test src/verification/kappa_boundary_test.mbt --no-parallelize --filter 'WP-I kappa boundary*'` | kappa_boundary_test.mbt |\n",
   )
   rows.push(
@@ -732,6 +751,7 @@ fn audit_master_result() -> AuditMasterResult {
     kappa_negative_total: kappa_nc_controls.length(),
     kappa_negative_replayable,
     kappa_corpus,
+    affine_evidence,
     acceptance_forgery_pass,
     metadata_pass,
     contradiction_forgery_pass,
@@ -786,6 +806,15 @@ test "audit master emits the complete evidence table" {
     result.kappa_accept.total,
   )
   assert_eq(result.kappa_accept.kappa_lower_none, 0)
+  assert_eq(result.affine_evidence.issued, 27)
+  assert_eq(result.affine_evidence.with_affine_evidence, 27)
+  assert_eq(result.affine_evidence.evidence_missing, 0)
+  assert_eq(result.affine_evidence.verified, 27)
+  assert_eq(result.affine_evidence.affine_naive_mismatch, 0)
+  assert_eq(result.affine_evidence.affine_strictly_narrower, 27)
+  assert_eq(result.affine_evidence.rejected, 0)
+  assert_eq(result.affine_evidence.negative_checked, 9)
+  assert_eq(result.affine_evidence.negative_accepted, 0)
   assert_eq(result.kappa_reject.terminal, 0)
   assert_eq(result.kappa_reject.advised, result.kappa_reject.total)
   assert_eq(result.kappa_reject.certificate_none, result.kappa_reject.total)
@@ -875,6 +904,7 @@ test "audit table rows carry replay commands and are idempotent" {
   assert_true(
     report.contains("| 证书 | κ 下界附证（KappaLowerCertificate）"),
   )
+  assert_true(report.contains("| 证书 | 仿射带证对账（hull_safe）"))
   assert_true(report.contains("| κ 边界穷举 |"))
   assert_true(report.contains("| κ 负对照 |"))
   assert_true(report.contains("| 语料族 | κ 奇异/不收敛"))
@@ -882,5 +912,315 @@ test "audit table rows carry replay commands and are idempotent" {
   assert_eq(first.rows.length(), second.rows.length())
   for i = 0; i < first.rows.length(); i = i + 1 {
     assert_eq(first.rows[i], second.rows[i])
+  }
+}
+
+///|
+// Nine counterexample-level negative controls for the optional affine hull
+// evidence on the fixed corpus certificate: affine image exceeding the naive
+// hull, non-finite endpoints (NaN / +infinity), wrong shape, invalid ordering,
+// threshold tamper, candidate tamper, Some -> None and None -> Some mismatch.
+fn audit_run_affine_negative_controls() -> (Int32, Int32) {
+  let matrix : Array[Array[Float]] = [[2.0, 0.0], [0.0, 8.0]]
+  let inverse : Array[Array[Float]] = [[0.5, 0.0], [0.0, 0.125]]
+  let exact : Array[Float] = [1.0, 1.0]
+  let rhs = acb_matvec(matrix, exact)
+  let candidate : Array[Float] = [1.0, 1.0]
+  let report = acb_report(2.0, 8.0, 0.0)
+  let base = match report.certificate {
+    Some(@verification.CredibilityCertificate::Acceptance(c)) => c
+    _ =>
+      abort("audit affine evidence: fixed corpus has no acceptance certificate")
+  }
+  let evidence = match base.affine_image {
+    Some(value) => value
+    None => abort("audit affine evidence: fixed corpus has no affine evidence")
+  }
+  let mut checked : Int32 = 0
+  let mut accepted : Int32 = 0
+  // 1) affine image exceeds the naive hull in one component
+  let widened_values : Array[@verification.Interval] = Array::make(
+    evidence.length(),
+    @verification.Interval::new(0.0, 0.0),
+  )
+  for i = 0; i < evidence.length(); i = i + 1 {
+    widened_values[i] = @verification.Interval::new(
+      evidence.values[i].lower,
+      evidence.values[i].upper,
+    )
+  }
+  widened_values[0] = @verification.Interval::new(
+    evidence.values[0].lower,
+    evidence.values[0].upper + 1.0,
+  )
+  checked = checked + 1
+  if @verification.verify_certificate(
+      acb_issue_with_evidence(
+        base,
+        @verification.IntervalVector::new(widened_values),
+      ),
+      matrix,
+      rhs,
+      candidate,
+    ) {
+    accepted = accepted + 1
+  }
+  // 2) non-finite affine endpoints (NaN and +infinity)
+  let zero : Float = 0.0
+  let nan : Float = zero / zero
+  let inf : Float = 1.0 / zero
+  checked = checked + 1
+  if @verification.verify_certificate(
+      acb_issue_with_evidence(
+        base,
+        @verification.IntervalVector::new([
+          @verification.Interval::new(nan, 1.0),
+          @verification.Interval::new(0.5, 1.5),
+        ]),
+      ),
+      matrix,
+      rhs,
+      candidate,
+    ) {
+    accepted = accepted + 1
+  }
+  checked = checked + 1
+  if @verification.verify_certificate(
+      acb_issue_with_evidence(
+        base,
+        @verification.IntervalVector::new([
+          @verification.Interval::new(0.5, inf),
+          @verification.Interval::new(0.5, 1.5),
+        ]),
+      ),
+      matrix,
+      rhs,
+      candidate,
+    ) {
+    accepted = accepted + 1
+  }
+  // 3) shape mismatch: one component instead of two
+  checked = checked + 1
+  if @verification.verify_certificate(
+      acb_issue_with_evidence(
+        base,
+        @verification.IntervalVector::new([
+          @verification.Interval::new(0.5, 1.5),
+        ]),
+      ),
+      matrix,
+      rhs,
+      candidate,
+    ) {
+    accepted = accepted + 1
+  }
+  // 4) invalid ordering inside one component
+  checked = checked + 1
+  if @verification.verify_certificate(
+      acb_issue_with_evidence(
+        base,
+        @verification.IntervalVector::new([
+          @verification.Interval::new(1.5, 0.5),
+          @verification.Interval::new(0.5, 1.5),
+        ]),
+      ),
+      matrix,
+      rhs,
+      candidate,
+    ) {
+    accepted = accepted + 1
+  }
+  // 5) threshold tamper, evidence kept, summary stale
+  checked = checked + 1
+  if @verification.verify_certificate(
+      @verification.CredibilityCertificate::Acceptance(
+        @verification.AcceptanceCertificate::new(
+          base.matrix,
+          base.rhs,
+          base.candidate,
+          base.inverse_approx,
+          base.box,
+          base.endpoint_error_upper,
+          base.threshold * 0.5,
+          base.backend,
+          base.summary,
+          certified_box=base.certified_box,
+          affine_image=evidence,
+        ),
+      ),
+      matrix,
+      rhs,
+      candidate,
+    ) {
+    accepted = accepted + 1
+  }
+  // 6) candidate tamper, evidence kept, summary stale
+  let shifted : Array[Float] = [base.candidate[0] + 1.0e-6, base.candidate[1]]
+  checked = checked + 1
+  if @verification.verify_certificate(
+      @verification.CredibilityCertificate::Acceptance(
+        @verification.AcceptanceCertificate::new(
+          base.matrix,
+          base.rhs,
+          shifted,
+          base.inverse_approx,
+          base.box,
+          base.endpoint_error_upper,
+          base.threshold,
+          base.backend,
+          base.summary,
+          certified_box=base.certified_box,
+          affine_image=evidence,
+        ),
+      ),
+      matrix,
+      rhs,
+      candidate,
+    ) {
+    accepted = accepted + 1
+  }
+  // 7) Some -> None: evidence dropped but summary still names it
+  checked = checked + 1
+  if @verification.verify_certificate(
+      @verification.CredibilityCertificate::Acceptance(
+        @verification.AcceptanceCertificate::new(
+          base.matrix,
+          base.rhs,
+          base.candidate,
+          base.inverse_approx,
+          base.box,
+          base.endpoint_error_upper,
+          base.threshold,
+          base.backend,
+          base.summary,
+          certified_box=base.certified_box,
+        ),
+      ),
+      matrix,
+      rhs,
+      candidate,
+    ) {
+    accepted = accepted + 1
+  }
+  // 8) None -> Some: evidence attached to a certificate issued without it
+  let naive_report = @verification.verify_solution_with_credibility(
+    matrix,
+    rhs,
+    candidate,
+    inverse_approx=inverse,
+    initial_box=acb_start_box(),
+    interval_max_iter=50,
+    tolerance=1.0e-4,
+    krawczyk_backend=@verification.krawczyk_backend_naive,
+  )
+  let naive_base = match naive_report.certificate {
+    Some(@verification.CredibilityCertificate::Acceptance(c)) => c
+    _ =>
+      abort("audit affine evidence: naive corpus has no acceptance certificate")
+  }
+  checked = checked + 1
+  if @verification.verify_certificate(
+      @verification.CredibilityCertificate::Acceptance(
+        @verification.AcceptanceCertificate::new(
+          naive_base.matrix,
+          naive_base.rhs,
+          naive_base.candidate,
+          naive_base.inverse_approx,
+          naive_base.box,
+          naive_base.endpoint_error_upper,
+          naive_base.threshold,
+          naive_base.backend,
+          naive_base.summary,
+          certified_box=naive_base.certified_box,
+          affine_image=evidence,
+        ),
+      ),
+      matrix,
+      rhs,
+      candidate,
+    ) {
+    accepted = accepted + 1
+  }
+  (checked, accepted)
+}
+
+///|
+// Reuses the 27-case fixed corpus of affine_certificate_backend_test.mbt:
+// A = diag(d1, d2), d in {2, 4, 8}, x* = [1, 1], exact inverse, start box
+// [0.5, 1.5]^2, tolerance 1.0e-4, offsets {0, 1.0e-6, 5.0e-6}. No RNG.
+fn audit_run_affine_evidence() -> AuditAffineEvidenceSummary {
+  let diagonals : Array[Float] = [2.0, 4.0, 8.0]
+  let offsets : Array[Float] = [0.0, 1.0e-6, 5.0e-6]
+  let mut issued : Int32 = 0
+  let mut with_affine_evidence : Int32 = 0
+  let mut evidence_missing : Int32 = 0
+  let mut verified : Int32 = 0
+  let mut affine_naive_consistent : Int32 = 0
+  let mut affine_strictly_narrower : Int32 = 0
+  let mut rejected : Int32 = 0
+  for i = 0; i < diagonals.length(); i = i + 1 {
+    for j = 0; j < diagonals.length(); j = j + 1 {
+      for k = 0; k < offsets.length(); k = k + 1 {
+        let d1 = diagonals[i]
+        let d2 = diagonals[j]
+        let offset = offsets[k]
+        let matrix : Array[Array[Float]] = [[d1, 0.0], [0.0, d2]]
+        let inverse : Array[Array[Float]] = [[1.0 / d1, 0.0], [0.0, 1.0 / d2]]
+        let exact : Array[Float] = [1.0, 1.0]
+        let rhs = acb_matvec(matrix, exact)
+        let candidate : Array[Float] = [1.0 + offset, 1.0]
+        let report = acb_report(d1, d2, offset)
+        if report.verdict.is_rejected() {
+          rejected = rejected + 1
+        }
+        if report.verdict.is_no_contradiction_found() {
+          issued = issued + 1
+          match report.certificate {
+            Some(cert) => {
+              if @verification.verify_certificate(cert, matrix, rhs, candidate) {
+                verified = verified + 1
+              }
+              match cert {
+                @verification.CredibilityCertificate::Acceptance(c) =>
+                  match c.affine_image {
+                    Some(affine) => {
+                      with_affine_evidence = with_affine_evidence + 1
+                      match acb_naive_image(matrix, rhs, inverse, c.box) {
+                        Some(naive) => {
+                          if @verification.hull_safe(affine, naive) {
+                            affine_naive_consistent = affine_naive_consistent +
+                              1
+                          }
+                          if acb_width(affine) < acb_width(naive) {
+                            affine_strictly_narrower = affine_strictly_narrower +
+                              1
+                          }
+                        }
+                        None => ()
+                      }
+                    }
+                    None => evidence_missing = evidence_missing + 1
+                  }
+                _ => ()
+              }
+            }
+            None => ()
+          }
+        }
+      }
+    }
+  }
+  let (negative_checked, negative_accepted) = audit_run_affine_negative_controls()
+  {
+    issued,
+    with_affine_evidence,
+    evidence_missing,
+    verified,
+    affine_naive_consistent,
+    affine_naive_mismatch: with_affine_evidence - affine_naive_consistent,
+    affine_strictly_narrower,
+    rejected,
+    negative_checked,
+    negative_accepted,
   }
 }

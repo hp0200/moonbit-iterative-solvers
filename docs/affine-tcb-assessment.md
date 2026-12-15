@@ -198,6 +198,24 @@ proof_ensure:  center - radius <= x <= center + radius
 - [ ] TCB 预算重估（当前基线 319 行），并说明为何 1,000+ 行符合最小复核器定位；
 - [ ] `hull_safe` 的整数证明升级为覆盖 Float 舍入的模型。
 
+## 实现落地（2026-12-15）
+
+按本评估的形态 B（`hull_safe` 对账字段，不把仿射算术并入最小复核器）实现并合并（Issue #14）：
+
+- `AcceptanceCertificate.affine_image : IntervalVector?`（`src/verification/certificate.mbt`）；`acceptance_summary` 在存在时追加 `|affine=<box text>`，`new` / `issue` 接受可选 `affine_image`。
+- 复核器 `verify_acceptance_certificate` 末尾只追加一次 O(n) 对账：`match certificate.affine_image { Some(value) => hull_safe(value, image); None => true }`，复用已算出的 naive 像，不引入任何仿射算术。
+- 签发侧（`src/verification/credibility.mbt`）仅在 `CertificateBackend::Affine` 时重算仿射与 naive 像，只有 `hull_safe` 通过才写入 `affine_image`；签发侧失败不改变 verdict，不翻转任何判定。
+- 拒绝侧零改动（`RefutationCertificate` 及拒绝路径不读取该字段）。
+
+机器验证（`src/verification/affine_certificate_backend_test.mbt`，固定构造 27 例，无 RNG 种子）：
+
+- 签发 27/27；附证 27/27；缺失 0；重放 27/27；
+- naive 一致 27/27；收紧 27/27；拒绝 0；
+- 9 例反例级负对照 `accepted=0`；
+- 480 例回归不变量未变（`unproven_terminal=0`、`misaligned_paths=0`、恶意供盒误杀 0）。
+
+审计主表已加入对应行（`docs/audit-report.md` §3 板块 2，快照行 45）。形态 A（把 1,059 行仿射算术并入复核器）仍明确不做，5.2 的前置条件仍全部未满足。
+
 ---
 
-附：本文档中的行号来自当前工作区源码（`certificate.mbt` 965 行、`kappa_lower.mbt` 173 行、`credibility.mbt` 1510 行、`affine.mbt` 538 行、`krawczyk.mbt` 1013 行、`interval.mbt` 319 行），随代码演进会漂移；修订时应同步更新 `1.1`、`2.1` 与 `2.3` 的行号，而不是只改结论。
+附：本文档中的行号来自当前工作区源码（`certificate.mbt` 990 行、`kappa_lower.mbt` 173 行、`credibility.mbt` 1539 行、`affine.mbt` 538 行、`krawczyk.mbt` 1013 行、`interval.mbt` 319 行），随代码演进会漂移；修订时应同步更新 `1.1`、`2.1` 与 `2.3` 的行号，而不是只改结论。

@@ -84,20 +84,21 @@ $auditLines = Get-Content -LiteralPath $auditPath
 $auditAnchors = @(
   @{ Line = 58; Needle = "| κ 上界带证接受（KBoundEnclosure） | 接受证书 30/30；κ-bound 30/30；naive 一致 30/30；以 naive 为准降级 0 | 43 |" },
   @{ Line = 59; Needle = "| κ 下界附证（KappaLowerCertificate） | 接受证书 kappa_lower 30/30；重放一致 30/30；缺失 0 | 44 |" },
-  @{ Line = 60; Needle = '| κ 严格下界（拒绝侧无证书；接受侧仅附证） | 终态 0/30；advice 30/30；`certificate=None` 30/30 | 42 |' },
-  @{ Line = 66; Needle = '| `unproven_terminal` | 0/480（必须为 0） | 49 |' },
-  @{ Line = 67; Needle = '| `misaligned_paths` | 0/480（必须为 0） | 50 |' },
-  @{ Line = 68; Needle = "| 恶意供盒 × 近真候选 | 240 例，误杀 0 | 51 |" },
-  @{ Line = 69; Needle = '| 调用方对抗语料 | 240 例，`false_kills=0`，`replayable_assignments=240` | 52 |' },
-  @{ Line = 86; Needle = "| 仿射 product 命中 | 10000000/0 | 59 |" },
-  @{ Line = 87; Needle = "| 仿射 power 命中 | 100000/0 | 59 |" },
-  @{ Line = 89; Needle = '| `fallback_active` | 1779（product 795 + power 984） | 52、60 |' },
-  @{ Line = 94; Needle = '| 残差余量（`B6 seed=2026120907`） | `undercounts=0`；`margin_violations=0`' },
-  @{ Line = 96; Needle = "| 区间核边界穷举 | checked=23；violations=0 | 63 |" },
-  @{ Line = 97; Needle = '| B5 旧命中回归 | `outside=false`；`permanent_fixture=true`；seed=2026128713 sample=14695 | 64 |' },
-  @{ Line = 98; Needle = "| 见证语料仿射/朴素宽度比中位数 | 0.999996643360193 | 80 |" },
-  @{ Line = 163; Needle = '| `src/radius` | 8 | 66 |' },
-  @{ Line = 171; Needle = "| 合计 | 21 | 74 |" }
+  @{ Line = 60; Needle = "| 仿射带证对账（hull_safe） | 签发 27/27；附证 27/27；缺失 0；重放 27/27；naive 一致 27/27；收紧 27/27；拒绝 0；负对照 9/9 拒 | 45 |" },
+  @{ Line = 61; Needle = '| κ 严格下界（拒绝侧无证书；接受侧仅附证） | 终态 0/30；advice 30/30；`certificate=None` 30/30 | 42 |' },
+  @{ Line = 67; Needle = '| `unproven_terminal` | 0/480（必须为 0） | 50 |' },
+  @{ Line = 68; Needle = '| `misaligned_paths` | 0/480（必须为 0） | 51 |' },
+  @{ Line = 69; Needle = "| 恶意供盒 × 近真候选 | 240 例，误杀 0 | 52 |" },
+  @{ Line = 70; Needle = '| 调用方对抗语料 | 240 例，`false_kills=0`，`replayable_assignments=240` | 53 |' },
+  @{ Line = 87; Needle = "| 仿射 product 命中 | 10000000/0 | 60 |" },
+  @{ Line = 88; Needle = "| 仿射 power 命中 | 100000/0 | 60 |" },
+  @{ Line = 90; Needle = '| `fallback_active` | 1779（product 795 + power 984） | 54、61 |' },
+  @{ Line = 95; Needle = '| 残差余量（`B6 seed=2026120907`） | `undercounts=0`；`margin_violations=0`' },
+  @{ Line = 97; Needle = "| 区间核边界穷举 | checked=23；violations=0 | 64 |" },
+  @{ Line = 98; Needle = '| B5 旧命中回归 | `outside=false`；`permanent_fixture=true`；seed=2026128713 sample=14695 | 65 |' },
+  @{ Line = 99; Needle = "| 见证语料仿射/朴素宽度比中位数 | 0.999996643360193 | 81 |" },
+  @{ Line = 164; Needle = '| `src/radius` | 8 | 67 |' },
+  @{ Line = 172; Needle = "| 合计 | 21 | 75 |" }
 )
 
 foreach ($anchor in $auditAnchors) {
