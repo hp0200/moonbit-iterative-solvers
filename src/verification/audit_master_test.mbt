@@ -781,7 +781,10 @@ test "audit master emits the complete evidence table" {
   assert_eq(result.kappa_accept.naive_consistent, result.kappa_accept.total)
   assert_eq(result.kappa_accept.naive_priority_downgrades, 0)
   assert_eq(result.kappa_accept.kappa_lower_some, result.kappa_accept.total)
-  assert_eq(result.kappa_accept.kappa_lower_replay_ok, result.kappa_accept.total)
+  assert_eq(
+    result.kappa_accept.kappa_lower_replay_ok,
+    result.kappa_accept.total,
+  )
   assert_eq(result.kappa_accept.kappa_lower_none, 0)
   assert_eq(result.kappa_reject.terminal, 0)
   assert_eq(result.kappa_reject.advised, result.kappa_reject.total)
