@@ -1,0 +1,70 @@
+// float_hull_bridge：binary32 位模式的区间端点位模式外扩与有序键不变式。
+//
+// 约定：把 IEEE-754 binary32 的 32 位原始模式读成有符号 Int32。
+//   bits >= 0  -> 符号位为 0（含 +0.0 与正半区）
+//   bits <  0  -> 符号位为 1（含 -0.0 与负半区）
+// 本包只做位模式的整数代数，不建模指数/尾数分解、次正规数舍入或 NaN 传播。
+
+fn order_key(bits : Int32) -> Int32 {
+  if bits < 0 {
+    -bits - 2147483647 - 2
+  } else {
+    bits
+  }
+}
+
+fn next_up_bits(bits : Int32) -> Int32 {
+  if bits < 0 {
+    bits - 1
+  } else {
+    bits + 1
+  }
+}
+
+fn next_down_bits(bits : Int32) -> Int32 {
+  if bits < 0 {
+    bits + 1
+  } else {
+    bits - 1
+  }
+}
+
+// 低位端点向外（向下）扩一步后，有序键仍不大于区间内任意 x。
+// 非负半区（含 +0.0 边界）：lo >= 0 时 order_key(next_down_bits(lo)) <= order_key(lo)。
+lemma lower_outward_nonnegative(lo : Int32, x : Int32) where {
+  proof_require: 0 <= lo,
+  proof_require: order_key(lo) <= order_key(x),
+  proof_ensure: order_key(next_down_bits(lo)) <= order_key(x),
+} {
+}
+
+// 低位端点负半区（有限负值落在此半区，lo <= -2 避开 -1 的 NaN 邻域）：
+// 向下扩一步后有序键仍不大于 x。
+lemma lower_outward_negative(lo : Int32, x : Int32) where {
+  proof_require: lo < -1,
+  proof_require: order_key(lo) <= order_key(x),
+  proof_ensure: order_key(next_down_bits(lo)) <= order_key(x),
+} {
+}
+
+// 高位端点向外（向上）扩一步后，有序键仍不小于区间内任意 x。
+lemma upper_outward(hi : Int32, x : Int32) where {
+  proof_require: order_key(x) <= order_key(hi),
+  proof_ensure: order_key(x) <= order_key(next_up_bits(hi)),
+} {
+}
+
+// residual_margin 的整数缩放版不变式：非负 margin 在非负缩放因子下
+// 保持非负，且对 stored >= exact 保持单调。
+lemma residual_margin_scaled_monotone(
+  exact : Int32,
+  stored : Int32,
+  scale : Int32,
+) where {
+  proof_require: 0 <= exact,
+  proof_require: exact <= stored,
+  proof_require: 0 <= scale,
+  proof_ensure: 0 <= exact * scale,
+  proof_ensure: exact * scale <= stored * scale,
+} {
+}
