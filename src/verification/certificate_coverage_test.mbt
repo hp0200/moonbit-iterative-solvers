@@ -379,7 +379,7 @@ test "certificate coverage audit" {
     } else if report.verdict.is_not_verifiable() {
       match report.advice {
         Some(value) =>
-          if value.message.contains("κ 链证书尚未实现") {
+          if value.message.contains("拒绝侧不签发 κ 下界证书") {
             reject_kappa_advised = reject_kappa_advised + 1
           }
         None => ()

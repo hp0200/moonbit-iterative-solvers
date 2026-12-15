@@ -28,6 +28,6 @@ test "WP-H kappa lower advice cannot reject a near-true candidate" {
   assert_false(report.verdict.is_rejected())
   assert_true(report.verdict.is_not_verifiable())
   assert_true(report.certificate is None)
-  assert_true(advice_message.contains("advisory-only 屏障"))
-  assert_true(advice_message.contains("κ 链证书尚未实现"))
+  assert_true(advice_message.contains("拒绝侧不签发 κ 下界证书"))
+  assert_true(advice_message.contains("KappaLowerCertificate 附证"))
 }

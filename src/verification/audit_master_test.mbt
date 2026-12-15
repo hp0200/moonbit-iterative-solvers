@@ -357,7 +357,7 @@ fn audit_run_kappa_rejection_advice() -> AuditKappaRejectionSummary {
     } else if report.verdict.is_not_verifiable() {
       match report.advice {
         Some(value) =>
-          if value.message.contains("κ 链证书尚未实现") {
+          if value.message.contains("拒绝侧不签发 κ 下界证书") {
             advised = advised + 1
           }
         None => ()
