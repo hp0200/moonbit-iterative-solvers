@@ -82,6 +82,7 @@ pub struct AcceptanceCertificate {
   summary : String
   kappa_bound : KBoundEnclosureCertificate?
   kappa_lower : KappaLowerCertificate?
+  affine_image : IntervalVector?
 }
 
 ///|
@@ -317,6 +318,7 @@ fn acceptance_summary(
   endpoint_error_upper : Float,
   box : IntervalVector,
   certified_box : IntervalVector,
+  affine_image : IntervalVector?,
 ) -> String {
   let mut summary = "accept|backend=\{backend.label()}|threshold=\{threshold.to_string()}|endpoint=\{endpoint_error_upper.to_string()}|proof="
   for i = 0; i < box.length(); i = i + 1 {
@@ -333,6 +335,10 @@ fn acceptance_summary(
     }
     summary = summary +
       "[\{certified_box.values[i].lower.to_string()},\{certified_box.values[i].upper.to_string()}]"
+  }
+  match affine_image {
+    Some(value) => summary = summary + "|affine=" + certificate_box_text(value)
+    Option::None => ()
   }
   summary
 }
@@ -385,6 +391,7 @@ pub fn AcceptanceCertificate::new(
   certified_box? : IntervalVector,
   kappa_bound? : KBoundEnclosureCertificate,
   kappa_lower? : KappaLowerCertificate,
+  affine_image? : IntervalVector,
 ) -> AcceptanceCertificate {
   let canonical_certified_box = match certified_box {
     Some(value) => value
@@ -403,6 +410,10 @@ pub fn AcceptanceCertificate::new(
     summary,
     kappa_bound,
     kappa_lower,
+    affine_image: match affine_image {
+      Some(value) => Some(certificate_copy_box(value))
+      Option::None => Option::None
+    },
   }
 }
 
@@ -418,6 +429,7 @@ pub fn AcceptanceCertificate::issue(
   certified_box? : IntervalVector,
   kappa_bound? : KBoundEnclosureCertificate,
   kappa_lower? : KappaLowerCertificate,
+  affine_image? : IntervalVector,
 ) -> AcceptanceCertificate {
   let canonical_certified_box = match certified_box {
     Some(value) => value
@@ -434,11 +446,12 @@ pub fn AcceptanceCertificate::issue(
     threshold,
     backend,
     acceptance_summary(
-      backend, threshold, endpoint, box, canonical_certified_box,
+      backend, threshold, endpoint, box, canonical_certified_box, affine_image,
     ),
     certified_box=canonical_certified_box,
     kappa_bound?,
     kappa_lower?,
+    affine_image?,
   )
 }
 
@@ -785,6 +798,7 @@ fn verify_acceptance_certificate(
     certificate.endpoint_error_upper,
     certificate.box,
     certificate.certified_box,
+    certificate.affine_image,
   )
   if certificate.summary != expected_summary {
     return false
@@ -823,9 +837,20 @@ fn verify_acceptance_certificate(
   if !kappa_bound_ok {
     return false
   }
-  match certificate.kappa_lower {
+  let kappa_lower_ok = match certificate.kappa_lower {
     Option::Some(value) =>
       verify_kappa_lower_certificate(value, matrix, rhs, candidate)
+    Option::None => true
+  }
+  if !kappa_lower_ok {
+    return false
+  }
+  // Optional affine hull evidence: acceptance-side replay only. The stored
+  // affine image must be finite, ordered, same-shape, and componentwise
+  // contained in the naive image recomputed above; nothing else is replayed
+  // and no verdict is derived from it.
+  match certificate.affine_image {
+    Option::Some(value) => hull_safe(value, image)
     Option::None => true
   }
 }
