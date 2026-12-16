@@ -1,8 +1,11 @@
 # 数值诊断、验证与证伪层
 
+[![MoonBit CI](https://github.com/hp0200/moonbit-iterative-solvers/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/hp0200/moonbit-iterative-solvers/actions/workflows/ci.yml)
+[![mooncakes](https://img.shields.io/badge/mooncakes-v0.0.4-green)](https://mooncakes.io/docs/#/hp0200/moonbit-iterative-solvers)
+
 **面向 AI Agent 的零依赖 MoonBit 数值诊断与证伪层**：不证明解是对的，只判定一个数值结果能不能信。
 
-`hp0200/moonbit-iterative-solvers` · v0.0.3 · Apache-2.0 · 零依赖 · MoonBit · CI 全绿
+`hp0200/moonbit-iterative-solvers` · v0.0.4 · Apache-2.0 · 零依赖 · MoonBit · CI 全绿
 
 > 仓库标识 `moonbit-iterative-solvers` 是初版遗留命名；当前职责已收敛为诊断、验证与证伪层，
 > 命名保留以维持已发布包名与提交历史的连续性。
@@ -10,7 +13,7 @@
 ## 三条承重性质
 
 每条都由机器生成、可重放。数字取自
-`audit/snapshots/snapshot-2026-12-12.txt`（135 行，幂等），正文见
+`audit/snapshots/snapshot-2026-12-15.txt`（137 行，幂等），正文见
 `docs/audit-report.md` §3「机器生成审计表」。
 
 | 性质 | 关键指标 | 审计锚点 |
@@ -73,6 +76,8 @@ pub(all) enum Judgment {
 
 - `AcceptanceCertificate` 携带候选端点误差上界，并可嵌入 `KBoundEnclosureCertificate`
   （κ 上界证据）与 `KappaLowerCertificate`（κ 下界证据）；两者都只附证，不改变判决。
+- `AcceptanceCertificate` 还可携带可选字段 `affine_image : IntervalVector?`（仿射带证对账字段）；
+  复核器只做 O(n) `hull_safe(affine, naive_image)` 对账，不一致失败关闭，签发失败不翻 verdict，拒绝侧零改动。
 - `RefutationCertificate` 由区间残差下界 `d_lower > threshold` 签发。
 - 复核器 `verify_certificate` 只重算区间乘加、固定 naive Krawczyk 重放与比较，
   不运行膨胀、后端选择或回退策略。
@@ -170,12 +175,17 @@ CI 位于 `.github/workflows/ci.yml`，三个 job：
   作为 Actions artifact 归档。
 
 夜间任务 `.github/workflows/nightly.yml` 跑扩充语料。测试计数以 CI 与
-`docs/audit-report.md` 为准；审计快照在 `audit/snapshots/snapshot-2026-12-12.txt`，
-生成器为 `src/verification/audit_master_test.mbt`，两跑逐行一致。
+`docs/audit-report.md` 为准；审计快照在 `audit/snapshots/snapshot-2026-12-15.txt`（137 行），
+生成器为 `src/verification/audit_master_test.mbt`，两跑逐行一致（`idempotent_rows=102`）。
 
-形式化侧：`proofs/affine/src` 现为 18 个包目录——11 个非负包 + 7 个 `neg_*` 负对照。审计
+审计表第 45 行记录仿射带证对账（`hull_safe`）：签发 27/27、附证 27/27、缺失 0、重放 27/27、
+naive 一致 27/27、收紧 27/27、拒绝 0、负对照 9/9 拒。
+
+形式化侧：`proofs/affine/src` 现为 19 个包目录——12 个非负包 + 7 个 `neg_*` 负对照。审计
 快照 §4 记录 8 个包 **21 条 goal** 全部 `proved`（另有 `lim_shared_1sym` 2/2）；
-2026-12-12 新增 `next_up_bridge`（7 条 lemma，位模式桥接），已纳入 `formal-verify` 白名单。
+`next_up_bridge`（7 条 lemma，位模式桥接）仍在 `formal-verify` 白名单；2026-12-15 新增
+`float_hull_bridge`（4 条 lemma：低位/高位端点外扩不内缩、残差余量整数缩放单调），
+已纳入 `formal-verify` 白名单。
 
 ## 已知边界与如实声明
 
@@ -183,10 +193,10 @@ CI 位于 `.github/workflows/ci.yml`，三个 job：
 | --- | --- |
 | κ 上界 | `KBoundEnclosureCertificate` 嵌入 `AcceptanceCertificate`，须与 naive 接受重放一致（30/30，以 naive 为准降级 0） |
 | κ 下界 | `KappaLowerCertificate` 接入 `AcceptanceCertificate.kappa_lower`；接受侧闭合，只附证据，拒绝侧零改动，不产生终态 |
-| 仿射后端 | 默认 `KrawczykBackend::Affine`，仅在 `hull_safe` 通过时参与终态判决；证书重放固定 naive，不一致时以 naive 为准并记 `Fallback` |
+| 仿射后端 | 默认 `KrawczykBackend::Affine`，仅在 `hull_safe` 通过时参与终态判决；证书重放固定 naive，不一致时以 naive 为准并记 `Fallback`。形态 B 已落地 `affine_image` 带证对账：27/27 一致且收紧，9/9 反例负对照拒绝，拒绝侧零改动 |
 | 调用方盒矛盾 | 只产生 `BoxExclusionWitness` advice，不产生候选级拒绝 |
 | 形式化范围 | 无舍入、有界维度的整数骨架（`Int32` + `FixedArray[Int32]`）；生产 `Float`/IEEE-754 实现不在证明范围内 |
-| `next_up_bridge` | 把 binary32 位模式读成 `Int32` 并给出保序键；不建模指数/尾数分解、次正规数舍入、NaN 传播 |
+| Float 位模式桥接（`next_up_bridge` / `float_hull_bridge`） | 把 binary32 位模式读成 `Int32` 并给出保序键与端点外扩不变式；不建模 IEEE-754 指数/尾数分解、次正规数舍入、NaN 传播 |
 | Windows 本地 | `moon prove` 会因 Why3 `mkdir \\?\` 工具链 Bug 崩溃，形式化只在 Linux CI 跑 |
 | 负对照 | 7 条 `neg_*` 为 timeout 级 `cannot prove`；构造性反例由赋值级重放（7/7）承担 |
 | 非 SPD | 非对称矩阵主动判为不可判定 |
