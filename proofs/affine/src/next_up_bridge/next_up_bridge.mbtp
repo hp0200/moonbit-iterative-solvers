@@ -4,6 +4,9 @@
 //   bits >= 0  -> 符号位为 0（含 +0.0 与正半区）
 //   bits <  0  -> 符号位为 1（含 -0.0，其位模式为 -2147483648）
 // 本包只做位模式的整数代数，不建模指数/尾数分解，也不建模 IEEE 舍入。
+// zero 分支对齐生产 interval.mbt 的 0.0 / -0.0 特判：
+//   next_up_bits(0) = 1，next_up_bits(-2147483648) = 1，
+//   next_down_bits(0) = -2147483647，next_down_bits(-2147483648) = -2147483647。
 
 fn order_key(bits : Int32) -> Int32 {
   if bits < 0 {
@@ -14,18 +17,34 @@ fn order_key(bits : Int32) -> Int32 {
 }
 
 fn next_up_bits(bits : Int32) -> Int32 {
-  if bits < 0 {
-    bits - 1
+  if bits == 0 {
+    1
   } else {
-    bits + 1
+    if bits == -2147483647 - 1 {
+      1
+    } else {
+      if bits < 0 {
+        bits - 1
+      } else {
+        bits + 1
+      }
+    }
   }
 }
 
 fn next_down_bits(bits : Int32) -> Int32 {
-  if bits < 0 {
-    bits + 1
+  if bits == 0 {
+    -2147483647
   } else {
-    bits - 1
+    if bits == -2147483647 - 1 {
+      -2147483647
+    } else {
+      if bits < 0 {
+        bits + 1
+      } else {
+        bits - 1
+      }
+    }
   }
 }
 
@@ -54,6 +73,9 @@ lemma next_up_zero_boundary(x : Int32) where {
   proof_require: x == 0,
   proof_ensure: next_up_bits(x) == 1,
   proof_ensure: order_key(next_up_bits(x)) == order_key(x) + 1,
+  proof_ensure: next_up_bits(-2147483647 - 1) == 1,
+  proof_ensure: next_down_bits(x) == -2147483647,
+  proof_ensure: next_down_bits(-2147483647 - 1) == -2147483647,
 } {
 }
 
@@ -65,17 +87,18 @@ lemma next_up_positive_stays_below_inf(bits : Int32) where {
 } {
 }
 
-// 有限非 NaN 的负半区不越界：位模式不超过 -inf 的 -8388608。
+// 有限负半区与 -0.0 不越过 -inf：以保序键比较，覆盖有限负值
+// （有符号位模式 <= -8388609）与负零（-2147483648）；排除负 NaN 区。
 lemma next_up_negative_stays_above_neg_inf(bits : Int32) where {
-  proof_require: -8388608 < bits,
-  proof_require: bits < 0,
-  proof_ensure: -8388608 <= next_up_bits(bits),
+  proof_require: -2147483647 - 1 <= bits,
+  proof_require: bits < -8388608,
+  proof_ensure: order_key(-8388608) <= order_key(next_up_bits(bits)),
 } {
 }
 
-// next_down 对称：在保序键上不会变大。
+// next_down 对称：在保序键上不会变大（含 +0.0 的 zero 特判）。
 lemma next_down_never_grows(bits : Int32) where {
-  proof_require: 0 < bits,
+  proof_require: 0 <= bits,
   proof_ensure: order_key(next_down_bits(bits)) <= order_key(bits),
 } {
 }

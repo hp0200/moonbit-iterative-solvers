@@ -4,6 +4,9 @@
 //   bits >= 0  -> 符号位为 0（含 +0.0 与正半区）
 //   bits <  0  -> 符号位为 1（含 -0.0 与负半区）
 // 本包只做位模式的整数代数，不建模指数/尾数分解、次正规数舍入或 NaN 传播。
+// zero 分支对齐生产 interval.mbt 的 0.0 / -0.0 特判：
+//   next_up_bits(0) = 1，next_up_bits(-2147483648) = 1，
+//   next_down_bits(0) = -2147483647，next_down_bits(-2147483648) = -2147483647。
 
 fn order_key(bits : Int32) -> Int32 {
   if bits < 0 {
@@ -14,18 +17,34 @@ fn order_key(bits : Int32) -> Int32 {
 }
 
 fn next_up_bits(bits : Int32) -> Int32 {
-  if bits < 0 {
-    bits - 1
+  if bits == 0 {
+    1
   } else {
-    bits + 1
+    if bits == -2147483647 - 1 {
+      1
+    } else {
+      if bits < 0 {
+        bits - 1
+      } else {
+        bits + 1
+      }
+    }
   }
 }
 
 fn next_down_bits(bits : Int32) -> Int32 {
-  if bits < 0 {
-    bits + 1
+  if bits == 0 {
+    -2147483647
   } else {
-    bits - 1
+    if bits == -2147483647 - 1 {
+      -2147483647
+    } else {
+      if bits < 0 {
+        bits + 1
+      } else {
+        bits - 1
+      }
+    }
   }
 }
 

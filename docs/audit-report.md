@@ -199,17 +199,20 @@ moon test src/verification/audit_master_test.mbt --no-parallelize --filter 'audi
 
 ```powershell
 moon test src/verification/corpus_registry_test.mbt --no-parallelize --filter 'RA corpus registry*'
+moon test src/verification/kappa_lower_test.mbt --no-parallelize
+moon test src/verification/kappa_lower_advisory_test.mbt --no-parallelize
 ```
 
-种子：对抗/恶意供盒/相关符号 `seed=2026121001`；κ 奇异/不收敛 `seed=2026121002`。
+种子：对抗/恶意供盒/相关符号 `seed=2026121001`；κ 奇异/不收敛 `seed=2026121002`；κ 下界与 WP-H 为固定构造（无 RNG 种子）。
 
 **C. 仿射有效性（product / power 命中）**
 
 ```powershell
 moon test src/verification/affine_adversarial_test.mbt --no-parallelize --filter 'AA *'
+moon test src/verification/affine_certificate_backend_test.mbt --no-parallelize
 ```
 
-种子：product `seed=2026120905`（快照该行行尾被截断，定稿前请以原文为准）。
+种子：product `seed=2026120905`；仿射带证对账为固定构造 27 例，无 RNG 种子。
 
 **D. 链式宽度回退**
 
@@ -238,14 +241,19 @@ moon test src/verification/rejection_regression_test.mbt --no-parallelize --filt
 
 种子：负对照 `seed=2026120907`；B5 `seed=2026128713 sample=14695`；κ 边界与区间核边界无 RNG 种子。
 
-**G. 形式化（不进生产 CI）**
+**G. 形式化（Linux CI `formal-verify` 归档）**
 
 ```powershell
 cd proofs/affine
 moon prove src/radius --why3-config why3.conf
 ```
 
-其余 7 包同形：`add_abs`、`add_box`、`mul_abs`、`mul_box`、`mul_direct_2sym`、`hull_safe`、`residual_margin`；负对照为 `src/neg_*`。
+形式化包由 `.github/workflows/ci.yml` 的 `formal-verify` 在 Linux CI 上按白名单逐包执行并归档
+`proofs/affine/_build/verif/**/*.proof.json`（artifact `formal-verify-proof-reports`）；当前白名单含
+`radius`、`add_abs`、`add_box`、`hull_safe`、`lim_shared_1sym`、`mul_abs`、`mul_box`、
+`mul_direct_2sym`、`residual_margin`、`next_up_bridge`、`float_hull_bridge`；负对照为
+`src/neg_*`（不进白名单）。本地 Windows `moon prove` 的 `mkdir \\?\` Bug 见
+`docs/formal-verification-probe.md`，结果以 Linux CI 归档为准。
 
 ## 附：定稿前需复核项（已全部闭环，2026-12-15）
 

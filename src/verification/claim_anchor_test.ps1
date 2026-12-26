@@ -10,6 +10,7 @@ Set-Location -LiteralPath $repoRoot
 
 $auditPath = "docs/audit-report.md"
 $adrPath = "docs/adr/0010-judgment-is-proof.md"
+$adr011Path = "docs/adr/0011-post-0.0.4-evolution.md"
 $readmePath = "README.md"
 $claimsPath = "docs/claim-closure.md"
 
@@ -80,6 +81,8 @@ function Assert-NoForbiddenShell {
 }
 
 $audit = Read-Required $auditPath
+Assert-Contains $audit 'affine_image' 'audit affine evidence'
+Assert-Contains $audit '| 仿射带证对账（hull_safe） |' 'audit affine row 45'
 $auditLines = Get-Content -LiteralPath $auditPath
 $auditAnchors = @(
   @{ Line = 58; Needle = "| κ 上界带证接受（KBoundEnclosure） | 接受证书 30/30；κ-bound 30/30；naive 一致 30/30；以 naive 为准降级 0 | 43 |" },
@@ -117,7 +120,9 @@ $replayFiles = @(
   "src/verification/affine_residual_margin_test.mbt",
   "src/verification/kappa_bound_test.mbt",
   "src/verification/kappa_lower_advisory_test.mbt",
-  "src/verification/kappa_boundary_test.mbt"
+  "src/verification/kappa_boundary_test.mbt",
+  "src/verification/affine_certificate_backend_test.mbt",
+  "src/verification/kappa_lower_test.mbt"
 )
 
 foreach ($path in $replayFiles) {
@@ -157,8 +162,17 @@ function Test-Adr {
   )) {
     Assert-Contains $validation $needle "adr validation number"
   }
-  foreach ($command in $replayFiles) {
-    Assert-Contains $validation $command "adr replay target"
+  $historicalReplayFiles = @(
+    "src/verification/judgment_test.mbt",
+    "src/verification/affine_adversarial_test.mbt",
+    "src/verification/rejection_regression_test.mbt",
+    "src/verification/affine_residual_margin_test.mbt",
+    "src/verification/kappa_bound_test.mbt",
+    "src/verification/kappa_lower_advisory_test.mbt",
+    "src/verification/kappa_boundary_test.mbt"
+  )
+  foreach ($command in $historicalReplayFiles) {
+    Assert-Contains $validation $command "adr historical replay target"
   }
   foreach ($seed in @("2026120905", "2026121001", "2026121002", "2026128713", "2026120907", "2026121101")) {
     Assert-Contains $validation $seed "adr seed"
@@ -167,12 +181,34 @@ function Test-Adr {
     Assert-Contains $validation ("docs/audit-report.md" + $line) "adr audit row"
   }
   Assert-ReplayableSection $validation "adr validation"
-  Assert-Contains $adr "certificate=None" "adr kappa lower boundary"
-  Assert-Contains $adr "κ 上界已带证 / κ 下界仍 advisory-only" "adr kappa P5 boundary"
-  Assert-Contains $adr "KBoundEnclosure" "adr kappa upper certificate"
-  Assert-Contains $adr "advisory-only" "adr affine boundary"
-  Assert-Contains $adr "naive 重放" "adr naive replay boundary"
+  Assert-Contains $adr "certificate=None" "adr historical kappa lower boundary"
+  Assert-Contains $adr "κ 上界已带证 / κ 下界仍 advisory-only" "adr historical kappa P5 boundary"
+  Assert-Contains $adr "KBoundEnclosure" "adr historical kappa upper certificate"
+  Assert-Contains $adr "advisory-only" "adr historical affine boundary"
+  Assert-Contains $adr "naive 重放" "adr historical naive replay boundary"
+  Assert-Contains $adr "Superseded in part by ADR-0011" "adr 0010 superseded marker"
   Assert-NoForbiddenShell $adr "adr"
+  $adr011 = Read-Required $adr011Path
+  Assert-Contains $adr011 "# ADR-0011" "adr 0011 title"
+  Assert-Match $adr011 "(?s)## Status\s+Accepted, 2026-12-15\." "adr 0011 status"
+  foreach ($heading in @("## Context", "## Decision", "## Consequences")) {
+    Assert-Contains $adr011 $heading "adr 0011 heading"
+  }
+  foreach ($needle in @(
+    "KappaLowerCertificate",
+    "affine_image",
+    "hull_safe",
+    "formal-verify",
+    "137 行",
+    "第 45 行",
+    "next_up_bridge",
+    "float_hull_bridge",
+    "affine_certificate_backend_test.mbt",
+    "kappa_lower_test.mbt"
+  )) {
+    Assert-Contains $adr011 $needle "adr 0011 current claim"
+  }
+  Assert-NoForbiddenShell $adr011 "adr 0011"
   Write-Output "CLAIM-ANCHOR ADR PASS"
 }
 
@@ -207,6 +243,8 @@ function Test-Readme {
   Assert-Contains $section "§6「复现附录 A–G」" "readme property audit appendix"
   Assert-NoForbiddenShell $section "readme"
   $boundary = Get-Section $readme "## 已知边界与如实声明" "## 文档索引"
+  Assert-Contains $readme '审计表第 45 行记录仿射带证对账（`hull_safe`）' "readme affine audit row 45"
+  Assert-Contains $boundary "affine_image" "readme affine evidence boundary"
   Assert-Contains $boundary "KBoundEnclosureCertificate" "readme kappa upper certificate"
   Assert-Contains $boundary "KappaLowerCertificate" "readme kappa lower certificate"
   Assert-Contains $boundary "hull_safe" "readme affine boundary"

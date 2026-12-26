@@ -9,7 +9,8 @@
 /// replayable terminal proof was produced.
 pub(all) enum CredibilityVerdict {
   /// 本结论**不构成正确性保证**。它仅表示候选端点上界证书成立。
-  /// κ 上界、仿射后端与盒级结论只作为附注；幂迭代下界不参与判定。
+  /// κ 附证（κ 上界 / 接受侧 κ 下界）、仿射对账与盒级结论只作为附注；
+  /// 默认 Affine 仅经 hull_safe 门控，证书重放固定 naive；幂迭代下界不参与判定。
   /// 本库定位是证伪层 / 矛盾检测层，只报真阳性，不声称避免假阳性。
   NoContradictionFound
   Rejected
@@ -1207,19 +1208,23 @@ fn attach_certificate(
 ///    never yields a candidate-level `Rejected` verdict.
 ///    Every other enclosure result proceeds to step 2.
 /// 2. With `R = inverse_approx` (or a diagonal Jacobi approximation when R is
-///    omitted), compute the strict Neumann bound `kappa_upper`. The κ lower
-///    conclusion is advice-only and cannot construct `Rejected`. The κ upper
-///    conclusion may be embedded as replayable `KBoundEnclosure` evidence in
-///    an already accepted enclosure, but it is not a third terminal channel.
+///    omitted), compute the strict Neumann bound `kappa_upper`. On the rejection
+///    side the κ lower conclusion remains advice-only and cannot construct
+///    `Rejected`; on the acceptance side it may be attached as replayable
+///    `KappaLowerCertificate` evidence on an already accepted enclosure. The
+///    κ upper conclusion may be embedded as replayable `KBoundEnclosure`
+///    evidence in an already accepted enclosure. Neither is a third terminal
+///    channel.
 /// 3. When `initial_box` was omitted and the Neumann path above remains
 ///    `NotVerifiableFromResidual`, run self-inflation from `x_hat` alone:
 ///    start with `X0 = x_hat +/- delta0` and expand around `mid(X)` until
 ///    `K(X) subset int(X)`, a radius limit, or the iteration budget. A bounded
 ///    result still must pass the same candidate endpoint certificate before it
 ///    can be accepted. This path cannot bypass the step-0 veto and never adds a
-///    new rejection rule. The default decision chain is fixed to the naive
-///    replay plus the interval residual; the affine backend is advisory until
-///    its frozen B5 counterexample is fixed.
+///    new rejection rule. The default backend is `Affine`, gated by
+///    `hull_safe`; certificate replay remains fixed to the naive Krawczyk
+///    operator, and affine-vs-naive disagreement defers to naive (with
+///    `Fallback` labeling when the gate refuses affine).
 ///
 /// The lower and upper error bounds are distinct. A single one-sided scalar
 /// cannot both certify acceptance and reject without losing soundness.

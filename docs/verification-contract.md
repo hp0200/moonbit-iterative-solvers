@@ -190,12 +190,18 @@ r_(n+1) = next_up(next_up(r_n * (1 + eps_inf)) + delta0)
 - Krawczyk / 自认证膨胀的 `ProvenBounded(B)` 计算候选端点上界
   `U_enclosure(x_hat)`。只有 `U_enclosure(x_hat) <= epsilon` 且固定 naive 重放成功时，
   才签发 `EnclosureCertificate`。认证框是否包含候选只影响迭代入口，不是接受条件。
-- κ 下界与调用方盒矛盾不是终态证明来源：κ 下界只进入 `advice`，类型上不可达 `Rejected`；
-  盒矛盾只证明盒内无解。κ 上界以 `KBoundEnclosure` 证据嵌入已接受的
-  `EnclosureCertificate`，并须通过 naive 接受重放；它不是第三终态通道。
-- 默认判决链固定为 naive 重放 + 区间残差。affine 后端整体退出判决链，只能用于审计；
-  B5 冻结反例已修复到 10^7 采样 0 命中，但按 P2 红线仍只能作为 advisory，不得产生
-  新的无证终态。仿射与 naive 不一致时以 naive 重放为准并记入审计。
+- κ 下界与调用方盒矛盾不是终态证明来源：拒绝侧 κ 下界只进入 `advice`，类型上不可达
+  `Rejected`；接受侧 κ 下界可作为 `KappaLowerCertificate` 附证嵌入已接受的
+  `EnclosureCertificate`（`AcceptanceCertificate.kappa_lower`），并须通过逐位重放，
+  不触发 `Rejected`；超阈值时拒绝签发附证而不是拒绝候选。盒矛盾只证明盒内无解。
+  κ 上界以 `KBoundEnclosure` 证据嵌入已接受的 `EnclosureCertificate`，并须通过 naive
+  接受重放；以上证据都不是第三终态通道。
+- 默认请求后端为 `Affine`，但仅在 `hull_safe` 通过（仿射像有限、有序、且不越出 naive 组件）
+  时参与终态路径；证书签发与复核固定 naive Krawczyk 算子，仿射与 naive 不一致时以 naive
+  为准并记 `Fallback`。B5 冻结反例已修复到 10^7 采样 0 命中。
+  `AcceptanceCertificate.affine_image : IntervalVector?` 仅做接受侧 O(n)
+  `hull_safe(affine, naive_image)` 对账，不一致失败关闭；签发失败不覆写 verdict
+  （`affine_image=None`）；拒绝侧零改动。
 
 若没有可重放的候选级证书，返回 `NotVerifiable`。无效输入、非有限值和向外舍入失败同样
 失败关闭为 `NotVerifiable`，不得返回带 NaN 的证明结果。
@@ -212,19 +218,24 @@ r_(n+1) = next_up(next_up(r_n * (1 + eps_inf)) + delta0)
   无穷、空区间、形状错误和向外舍入溢出一律返回 `Err(InvalidInterval)`（除零返回
   `Err(DivisionByZero)`）。算术与 `interval_matvec` 不传播 NaN，也不把无效区间当作
   `[0,0]`。`IntervalVector::norm_inf` / `radius` 对无效分量或半径溢出同样失败关闭。
-- **仿射 clip**：交集后向内收缩的旧 clip 已删除。当前 `mul` 只在仿射结果已包含于
-  naive 区间时保留它，否则回退为 naive 乘积区间这一独立已证超集；回退只能放宽，不能
-  向内裁掉真值。仿射仍只参与 advisory 包围，不进入证书重放。
+- **仿射 clip 与形态 B 对账**：交集后向内收缩的旧 clip 已删除。当前 `mul` 只在仿射结果
+  已包含于 naive 区间时保留它，否则回退为 naive 乘积区间这一独立已证超集；回退只能放宽，
+  不能向内裁掉真值。默认后端 `Affine` 仍以 `hull_safe` 为门控，证书重放固定 naive；
+  `AcceptanceCertificate.affine_image` 仅做 O(n) `hull_safe(value, image)` 对账（不重算
+  仿射算子，不是形态 A），失败即证书验签失败关闭。
 - **残差 gamma 余量**：仿射二次残差吸收显式乘以
   `next_up(1 + gamma_n)`，其中 `gamma_n = n*u/(1-n*u)`、`u = 2^-24`，`n` 由求和项数
   推导。该余量使残差吸收对精确 Double 参照不再低估；它不是手调常数，也不改变
   `r_lower` 的区间残差证书链。
-- **κ-bound 证书**：κ 上界只作为 `KBoundEnclosure` 证据嵌入已接受的
-  `EnclosureCertificate`；签发与复核都重放 fixed-naive 接受包围。κ 下界只进入
-  `JudgmentAdvice`，类型上不可达 `Rejected`。独立 κ 下界链证书不在本阶段范围内。
-- **证明对象**：`proofs/affine` 证明的是无舍入、有界维度整数骨架（hull 端点覆盖与
-  gamma 余量因子），不是生产 Float/IEEE-754 实现的完整形式化证明。生产实现由采样、
-  链式语料、负对照和审计计数覆盖；模型与实现的对应关系仍是后续工作。
+- **κ 证据**：κ 上界只作为 `KBoundEnclosure` 证据嵌入已接受的 `EnclosureCertificate`；
+  签发与复核都重放 fixed-naive 接受包围。κ 下界在拒绝侧只进入 `JudgmentAdvice`，类型上
+  不可达 `Rejected`；在接受侧以 `KappaLowerCertificate` 附证接入
+  `AcceptanceCertificate.kappa_lower`，超阈值时拒绝签发附证并逐位重放，不触发 `Rejected`。
+- **证明对象**：`proofs/affine` 的 21 个整数骨架目标证明无舍入、有界维度不变量（hull
+  端点覆盖与 gamma 余量因子）；`next_up_bridge`（7 条 lemma）与 `float_hull_bridge`
+  （4 条 lemma）以 Int32 位模式桥接 next_up/next_down 与端点外扩不变式。它们都不是生产
+  Float/IEEE-754 实现的完整形式化证明，不建模指数/尾数分解、次正规数舍入、NaN 传播或
+  32 位溢出；生产实现仍由采样、链式语料、负对照和审计计数覆盖。
 
 ## 可重放证明门
 
@@ -244,8 +255,10 @@ NotVerifiable(advice)               不形成终态
 | --- | --- | --- | --- | ---: |
 | 前置区间残差下界否决 | `Rejected` | `RefutationCertificate` | 失败模式明显档 | 70 / 70 |
 | 候选包围 / 自认证膨胀接受 | `Accepted` | `EnclosureCertificate` | 失败模式近真 70 + 中间 50 | 120 / 120 |
-| κ 严格下界（第二道） | 无终态 | 无（`certificate=None` + advice） | 构造审计 30 | 终态拒绝 0；advice 30 / 30 |
-| κ 严格上界（接受侧） | `Accepted` 由既有 Enclosure 承载 | `KBoundEnclosure` 证据嵌入 `EnclosureCertificate`，naive 重放 | 构造审计 30 | κ-bound 30 / 30；naive 一致 30 / 30；降级 0 |
+| κ 下界（拒绝侧第二道） | 无终态 | 无（`certificate=None` + advice） | 构造审计 30 | 终态拒绝 0；advice 30 / 30 |
+| κ 下界（接受侧附证） | `Accepted` 由既有 Enclosure 承载 | `KappaLowerCertificate` 附证嵌入 `AcceptanceCertificate.kappa_lower`，逐位重放 | 构造审计 30 | 接受证书 kappa_lower 30 / 30；重放一致 30 / 30；缺失 0 |
+| κ 上界（接受侧） | `Accepted` 由既有 Enclosure 承载 | `KBoundEnclosure` 证据嵌入 `EnclosureCertificate`，naive 重放 | 构造审计 30 | κ-bound 30 / 30；naive 一致 30 / 30；降级 0 |
+| 仿射带证对账（形态 B） | `Accepted` 由既有 Enclosure 承载 | `affine_image : IntervalVector?`，复核器只做 O(n) `hull_safe` | 固定构造 27 | 签发 27 / 27；一致 27 / 27；收紧 27 / 27；负对照 9 / 9 拒 |
 | 调用方盒 Newton 矛盾 | 无终态 | `BoxExclusionWitness` | 构造审计 30 + 12 | 附注见证 42 / 42 |
 | 无证终态不变量 | — | — | `judge` 480 例 | 0 / 480 |
 | 声明错位不变量 | — | — | `judge` 480 例 | 0 / 480 |
@@ -273,7 +286,9 @@ true_error <= certificate.endpoint_error_upper <= threshold
 ### 接受证书
 
 接受证书携带完整的 `A`、`b`、候选 `x_hat`、近似逆 `R`、证明盒 `X`、认证盒 `B`、
-端点误差上界、阈值、后端标签和判定摘要。两个盒子的关系是
+端点误差上界、阈值、后端标签、判定摘要，以及可选证据字段
+`kappa_bound : KBoundEnclosureCertificate?`、`kappa_lower : KappaLowerCertificate?` 与
+`affine_image : IntervalVector?`。两个盒子的关系是
 
 ```text
 K_naive(X) subset int(X)
@@ -285,6 +300,8 @@ U_cert(x_hat) = max_j max(|x_hat_j - B.lower_j|, |x_hat_j - B.upper_j|)
 产生的接受判定也能被同一个最小复核器重放。复核器逐位核对 `A`、`b`、`x_hat` 和摘要，
 重算 `K_naive(X) subset int(X)`、交集 `B`、端点误差上界，并要求
 `U_cert(x_hat) <= epsilon`。`B` 是真实解的严格包围，故端点公式给出候选误差上界。
+复核器对可选证据字段分别在 `verify_kappa_bound_certificate`、`verify_kappa_lower_certificate`
+与 O(n) `hull_safe(value, image)` 中对账；任一失败均返回 false（失败关闭），不产生新的接受或拒绝终态。
 
 ### 拒绝证书
 
@@ -315,10 +332,12 @@ X_j intersect K_j(X) = empty
 ### 复核器信任边界
 
 `verify_certificate` 只做位级输入一致性检查、固定区间乘加、固定的 naive Krawczyk 重放
-（接受检查严格包含，盒排除见证检查至少一个分量交集为空）与比较；它不运行膨胀循环、
-不选择后端、不运行 Neumann 估计或任何回退策略。
-复核器仍必须信任其自身的区间算术、`Float` 向外舍入和固定 Krawczyk 公式。这只把可信
-计算基（TCB）从完整判定引擎缩小到最小复核器，并不把 TCB 归零。
+（接受检查严格包含，盒排除见证检查至少一个分量交集为空）、`verify_kappa_bound_certificate`
+对 κ 上界链的重算重放、`verify_kappa_lower_certificate` 的逐位重放，以及可选 `affine_image`
+的 O(n) `hull_safe` 对账与比较；它不运行膨胀循环、不选择后端、不运行自适应回退策略。
+复核器仍必须信任其自身的区间算术、`Float` 向外舍入、固定 Krawczyk 公式与
+`compute_kappa_upper` / `strict_residual_bound` 重算路径。这只把可信计算基（TCB）从完整
+判定引擎缩小到最小复核器，并不把 TCB 归零。
 
 ## 回归含义
 
