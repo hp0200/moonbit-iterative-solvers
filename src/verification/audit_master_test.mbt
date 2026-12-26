@@ -529,9 +529,10 @@ fn audit_master_result() -> AuditMasterResult {
       Float::from_int(failure.band2_inflation_count),
     )
   }
-  // moon prove is deliberately outside production CI, so these manifests mirror
-  // the 2026-12-08 proof transcript in docs/formal-verification-probe.md. The
-  // table counts entries at runtime; no goal total is written as a literal.
+  // moon prove runs in the Linux CI formal-verify job and archives proof
+  // reports, so these manifests mirror the 2026-12-08 proof transcript in
+  // docs/formal-verification-probe.md. The table counts entries at runtime; no
+  // goal total is written as a literal.
   let proof_packages : Array[AuditProofPackage] = [
     {
       package_name: "radius",
@@ -692,17 +693,17 @@ fn audit_master_result() -> AuditMasterResult {
   )
   for item in proof_packages {
     rows.push(
-      "| 形式化 | \{item.package_name} | \{item.goals.length().to_string()} goals proved | cd proofs/affine && moon prove src/\{item.package_name} --why3-config why3.conf（probe 命令；不进生产 CI） | proofs/affine/src/\{item.package_name} |\n",
+      "| 形式化 | \{item.package_name} | \{item.goals.length().to_string()} goals proved | Linux CI formal-verify: moon prove src/\{item.package_name} --why3-config why3.ci.conf（artifact formal-verify-proof-reports 归档 proofs/affine/_build/verif/**/*.proof.json） | proofs/affine/src/\{item.package_name} |\n",
     )
   }
   rows.push(
-    "| 形式化 | 合计 | \{formal_total.to_string()} goals proved | cd proofs/affine && 逐包执行 8 条 moon prove src/<package> --why3-config why3.conf（probe 命令；不进生产 CI；合计=上方各包 goals 之和） | proofs/affine |\n",
+    "| 形式化 | 合计 | \{formal_total.to_string()} goals proved | Linux CI formal-verify 逐包执行 8 条 moon prove src/<package> --why3-config why3.ci.conf（合计=上方各包 goals 之和；artifact formal-verify-proof-reports 归档 proofs/affine/_build/verif/**/*.proof.json） | proofs/affine |\n",
   )
   rows.push(
-    "| 形式化 | 负对照 | \{negative_controls.length().to_string()} 条 cannot prove（timeout 级）；赋值级重放 \{proof_negative_controls_replayable.to_string()}/\{proof_nc_controls.length().to_string()} | cd proofs/affine && 逐包执行 moon prove src/neg_* --why3-config why3.conf（probe 命令；不进生产 CI）；赋值级重放=\{nc_cmd} | proofs/affine/src/neg_* / negative_controls_test.mbt |\n",
+    "| 形式化 | 负对照 | \{negative_controls.length().to_string()} 条 cannot prove（timeout 级）；赋值级重放 \{proof_negative_controls_replayable.to_string()}/\{proof_nc_controls.length().to_string()} | neg_* 不在 Linux CI formal-verify 白名单（本地 why3.conf probe）；赋值级重放=\{nc_cmd} | proofs/affine/src/neg_* / negative_controls_test.mbt |\n",
   )
   rows.push(
-    "| 形式化 | lim_shared_2sym 归档 | \{lim_shared_2sym_proved.length().to_string()}/\{lim_shared_2sym_goals.length().to_string()} proved（timeout 级）；1 符号收缩重试 \{lim_shared_1sym_proved.length().to_string()}/\{lim_shared_1sym_goals.length().to_string()} proved | cd proofs/affine && moon prove src/lim_shared_2sym --why3-config why3.conf；moon prove src/lim_shared_1sym --why3-config why3.conf（probe 命令；不进生产 CI） | proofs/affine/src/lim_shared_* |\n",
+    "| 形式化 | lim_shared_2sym 归档 | \{lim_shared_2sym_proved.length().to_string()}/\{lim_shared_2sym_goals.length().to_string()} proved（timeout 级）；1 符号收缩重试 \{lim_shared_1sym_proved.length().to_string()}/\{lim_shared_1sym_goals.length().to_string()} proved | lim_shared_2sym 归档探针（不在 Linux CI formal-verify 白名单）；lim_shared_1sym 在 Linux CI formal-verify 白名单（artifact formal-verify-proof-reports） | proofs/affine/src/lim_shared_* |\n",
   )
   rows.push(
     "| 成本 | 近真档膨胀次数（平均 / 中位） | \{audit_optional_float(average_inflation)} / \{audit_optional_float(failure.band2_inflation_median)} | \{audit_cmd}；seeds 0..9 per mode/band | failure_mode_test.mbt |\n",

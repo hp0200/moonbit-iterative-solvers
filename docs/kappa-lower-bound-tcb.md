@@ -113,6 +113,26 @@
 - 不为 κ 下界新增任何「近似相等」的容差比较。
 - 不在本轮引入外部依赖（保持零依赖定位）。
 
+## 实现落地（2026-12-15）
+
+按本评估的“拆分模块、限定预算、拒绝侧零改动”方案落地：
+
+- 新增 `src/verification/kappa_lower.mbt`：`KappaLowerCertificate` 自包含字段
+  （matrix、rhs、candidate、inverse_approx、kappa_upper、d_lower、threshold、summary）；
+  `KappaLowerCertificate::issue` 在输入非法、κ 上界不可用或 `d_lower > threshold` 时返回
+  `None`，不构造任何 verdict；`verify_kappa_lower_certificate` 以同一个内部函数重算
+  `compute_kappa_upper` + `strict_residual_bound` 并逐位比较。
+- `AcceptanceCertificate.kappa_lower : KappaLowerCertificate?` 只由接受侧
+  `issue_acceptance_certificate` 附带；`verify_acceptance_certificate` 在尾部重放该证据，
+  失败即证书验签失败关闭（不产生 `Rejected`）。
+- 拒绝侧零改动：`lower_bound_candidate` / `RefutationCertificate` 仍是唯一拒绝来源，
+  `kappa_lower_advisory_only` 仍只进 `JudgmentAdvice`，类型上不可达 `Rejected`。
+  「下界超限即拒」按数学正确性收敛为「超阈值拒绝签发附证、不触发 `Rejected`」。
+- 机器证据：固定构造 30 例接受侧 `kappa_lower` 附证 30/30、重放一致 30/30、缺失 0；
+  拒绝侧终态 0/30、advice 30/30、`certificate=None` 30/30；`kappa_lower_test.mbt` 覆盖
+  签发/重放、退化括号拒绝签发与六类篡改拒绝；`kappa_boundary_test.mbt` 的 4 个赋值级
+  负对照含 `kappa-lower-misuse`（4/4 replayable）。以上数字以测试/CI 运行结果为准。
+
 ---
 
-附：本文档中的行号来自当前工作区源码，随代码演进会漂移；修订时应同步更新 `1.1` 与 `2.1` 的行号，而不是只改结论。
+附：本文档中的行号来自当前工作区源码，随代码演进会漂移；修订时应同步更新 `1.1`、`2.1` 与 `3.1` 的行号，而不是只改结论。

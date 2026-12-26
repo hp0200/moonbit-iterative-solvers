@@ -526,8 +526,7 @@ session 目录这一步，位于配置被消费之后，因此 `why3.conf` 的 `
   `moon prove src/radius --why3-config why3.ci.conf`。
 - `proofs/affine/_build/verif/**/*.proof.json` 通过 `actions/upload-artifact@v4` 归档。
 
-当前该 job 只跑 `src/radius` 一个包作冒烟验证，其余 16 个证明包待冒烟通过后再扩展。
-该 job 尚未在 CI 上实际运行，运行结果以 Actions 日志为准。
+该 job 的包白名单、运行状态与归档结果见后续追加节；当前仓库的 Linux CI 以 Actions 日志为准。
 
 ## 追加：Float 路径的位模式桥接包 `next_up_bridge`（2026-12-12）
 
@@ -538,33 +537,39 @@ session 目录这一步，位于配置被消费之后，因此 `why3.conf` 的 `
 
 - `order_key(bits)`：保序键。`bits >= 0` 时等于 `bits`；`bits < 0` 时等于
   `-bits - 2147483649`（把符号位为 1 的半区翻转并整体压到 0 以下，使 -0.0 的键为 -1）。
-- `next_up_bits(bits)`：`bits < 0` 时 `bits - 1`（朝零方向），否则 `bits + 1`。
-- `next_down_bits(bits)`：取相反方向。
+- `next_up_bits(bits)`：`bits == 0` 或 `bits == -2147483648`（-0.0）时返回 `1`（+min_subnormal）；
+  其余 `bits < 0` 时 `bits - 1`（朝零方向），否则 `bits + 1`。
+- `next_down_bits(bits)`：`bits == 0` 或 `bits == -2147483648` 时返回 `-2147483647`
+  （`0x80000001` 的有符号 Int32，即 -min_subnormal）；其余 `bits < 0` 时 `bits + 1`，否则 `bits - 1`。
 
 七条 lemma：
 
 1. `order_key_positive_step`：`0 <= bits` 时 `order_key(bits + 1) == order_key(bits) + 1`。
 2. `order_key_negative_step`：`bits < 0` 时 `order_key(bits - 1) == order_key(bits) + 1`。
 3. `next_up_never_shrinks`：`order_key(bits) <= order_key(next_up_bits(bits))`（步进不内缩）。
-4. `next_up_zero_boundary`：`x == 0` 时 `next_up_bits(x) == 1`（+0.0 的后继是位模式 1，
-   即 +min_subnormal）。
+4. `next_up_zero_boundary`：`x == 0` 时 `next_up_bits(x) == 1`（+0.0 的后继是位模式 1）；
+   同时覆盖 `-0.0` 的 `next_up_bits(-2147483648) == 1` 与 `next_down_bits(0) ==
+   next_down_bits(-2147483648) == -2147483647`。
 5. `next_up_positive_stays_below_inf`：`0 <= bits < 2139095040` 时
    `next_up_bits(bits) <= 2139095040`（+inf 的位模式）。
-6. `next_up_negative_stays_above_neg_inf`：`-8388608 < bits < 0` 时
-   `next_up_bits(bits) >= -8388608`（-inf 的位模式）。
-7. `next_down_never_grows`：`0 < bits` 时
+6. `next_up_negative_stays_above_neg_inf`：`-2147483648 <= bits < -8388608`（有符号位模式
+   的有限负值与 -0.0）时 `order_key(-8388608) <= order_key(next_up_bits(bits))`（不越过 -inf）。
+7. `next_down_never_grows`：`0 <= bits` 时
    `order_key(next_down_bits(bits)) <= order_key(bits)`。
 
 边界声明：本包只建模位模式的整数序，不建模指数/尾数分解、次正规数语义、NaN 传播，
 也不建模 IEEE 舍入误差；`Int32` 在 proof prelude 中按无界数学整数解释，32 位溢出不在
-模型内。它不是“生产 Float 实现已验证”，只是把 `next_up`/`next_down` 的位步进方向从
-读代码推断变成机器检查的整数引理。
+模型内。`next_up_bits` / `next_down_bits` 的 zero/`-0.0` 分支按生产
+`src/verification/interval.mbt:37-72` 的 zero 特判对齐；负半区 lemma 的前置条件旧值
+`-8388608 < bits < 0` 落在负 NaN 位模式区域，已改为覆盖有限负值与 -0.0 的
+`-2147483648 <= bits < -8388608`。它不是“生产 Float 实现已验证”，只是把
+`next_up`/`next_down` 的位步进方向从读代码推断变成机器检查的整数引理。
 
-CI：`.github/workflows/ci.yml` 的 `formal-verify` 从只跑 `src/radius` 改为按白名单循环
-10 个包（`radius`、`add_abs`、`add_box`、`hull_safe`、`lim_shared_1sym`、`mul_abs`、
-`mul_box`、`mul_direct_2sym`、`residual_margin`、`next_up_bridge`），排除 `neg_*`
-负对照、`lim_shared_2sym`（已知超时）与 `float_probe` 探针；`**/*.proof.json` 归档规则
-不变，新包的 `.proof.json` 一并上传。新包尚未在 CI 上实际运行，结果以 Actions 日志为准。
+CI：`.github/workflows/ci.yml` 的 `formal-verify` 在 Linux 上按白名单循环 11 个包
+（`radius`、`add_abs`、`add_box`、`hull_safe`、`lim_shared_1sym`、`mul_abs`、`mul_box`、
+`mul_direct_2sym`、`residual_margin`、`next_up_bridge`、`float_hull_bridge`），排除
+`neg_*` 负对照、`lim_shared_2sym`（已知超时）与 `float_probe` 探针；`**/*.proof.json`
+归档规则不变，结果以 Actions 日志与归档 artifact 为准。
 
 2026-12-12 修订：`formal-verify` 的 Z3 改为下载官方发行包（5.5.0，glibc 过旧回退 5.4.1），
 策略超时由 30 秒提高到 120 秒；`Prove proof packages` 循环不再因单个包失败提前退出，
@@ -603,3 +608,11 @@ CI：`.github/workflows/ci.yml` 的 `formal-verify` 白名单在 `next_up_bridge
 `float_hull_bridge`，其余步骤不变；本地 Windows 上 `moon prove` 的
 `anomaly: Unix.Unix_error(Unix.EINVAL, "mkdir", "\\\\?")` 工具链 Bug 仍由 Linux CI
 承担验证，结果以 Actions 日志与上传的 `*.proof.json` 为准。
+
+2026-12-15 修订：`next_up_bridge` / `float_hull_bridge` 的 `next_up_bits` / `next_down_bits`
+已按 `src/verification/interval.mbt:37-72` 的 zero 特判对齐（`next_up_bits(0)` 与
+`next_up_bits(-2147483648)` 返回 `1`，`next_down_bits(0)` 与 `next_down_bits(-2147483648)`
+返回 `-2147483647`）；`next_up_bridge` 的负半区 lemma 前置条件由负 NaN 区
+`-8388608 < bits < 0` 修正为有限负值/负零区 `-2147483648 <= bits < -8388608`，结论改为
+保序键不越过 `-inf`。上述仍不建模 IEEE-754 指数/尾数分解、次正规数舍入、NaN 传播与
+32 位溢出。

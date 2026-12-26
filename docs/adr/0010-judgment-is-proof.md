@@ -194,3 +194,5 @@ if ($LASTEXITCODE -ne 0) { throw "kappa boundary corpus failed" }
 
 Validation 的每次复现都必须以 `$LASTEXITCODE == 0` 结束；若审计表数字发生变化，以测试
 输出为准修改本 ADR，不以文本反向修改测试或阈值。
+
+Superseded in part by ADR-0011
