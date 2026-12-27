@@ -91,7 +91,7 @@ pub(all) enum Judgment {
 src/diagnostics/    SolverDiagnostic、稳定错误码、agent_hint、context
 src/verification/   verify_solution、estimate_condition_number、judge、verify_certificate
 src/solvers/        稠密参考共轭梯度 solve（固定容差、固定预算）
-proofs/affine/      独立证明模块（.mbtp 整数骨架），不被生产模块依赖
+proofs/affine/      独立证明模块（.mbtp 整数骨架与位模式桥接），不被生产模块依赖
 ```
 
 依赖方向固定：
@@ -101,8 +101,9 @@ src/verification ──▶ src/diagnostics
 src/solvers      ──▶ src/diagnostics
 ```
 
-`diagnostics` 不依赖任何包；`moon.mod` 不含 `import`、`deps` 或 `bin-deps`，仓库里没有
-`moon.work`。`proofs/affine` 有独立的 `moon.mod`，只用于形式化证明。
+`diagnostics` 不依赖任何包；根目录 `moon.mod` 不含 `import`、`deps` 或 `bin-deps`，根模块
+不使用 `moon.work`（`examples/moon.work` 仅用于自带示例工作区的本地联调）。
+`proofs/affine` 有独立的 `moon.mod`，只用于形式化证明。
 
 ### 结构化诊断
 
@@ -118,6 +119,22 @@ src/solvers      ──▶ src/diagnostics
 `verify_solution(matrix, b, x)` 只接收三元组，独立重算 `r = b - Ax`，不读取求解器的
 残差、迭代次数或工作向量；默认容差 `1.0e-5`。`estimate_condition_number` 用幂迭代与
 两阶段自适应移位反幂迭代给出 `kappa_lower` 估计与诊断字段——它是诊断值，不参与判定。
+
+## 安装
+
+本库发布在 mooncakes.io。在已有 MoonBit 项目的根目录执行：
+
+```bash
+moon add hp0200/moonbit-iterative-solvers@0.0.4
+```
+
+也可在 `moon.mod` 中直接声明依赖：
+
+```text
+import {
+  "hp0200/moonbit-iterative-solvers@0.0.4",
+}
+```
 
 ## 快速开始（签名示意，非最终代码）
 
@@ -162,6 +179,18 @@ match report.certificate {
   None => println(report.reason)
 }
 ```
+
+## 运行示例
+
+仓库自带最小可运行示例 `examples/main`，演示公开 API 的端到端流程：
+求解 → 独立残差验证 → 条件数估计 → 三态可信度判决。
+
+```bash
+cd examples
+moon run main
+```
+
+示例会打印两个线性系统的实际输出，包括 `residual_norm`、`is_valid`、`kappa` 与 `verdict`（三态结论）等字段；数字均由本地运行产生，不依赖外部服务。
 
 ## 当前状态与 CI
 

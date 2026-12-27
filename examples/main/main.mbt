@@ -73,7 +73,9 @@ fn print_credibility(report : @verification.CredibilityReport) -> Unit {
 
 ///|
 fn demonstrate_well_conditioned_system() -> Unit {
-  print_section("Demo 1: well-conditioned SPD system -> no contradiction found")
+  print_section(
+    "Demo 1: well-conditioned SPD system -> residual passes; verdict is proof-gated",
+  )
   println("A is a symmetric positive-definite tridiagonal matrix.")
   println("A = [[4, 1, 0], [1, 3, 1], [0, 1, 2]]")
   println("b = [1, 2, 3]")

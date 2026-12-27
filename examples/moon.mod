@@ -7,5 +7,5 @@ license = "Apache-2.0"
 source = "."
 
 import {
-  "hp0200/moonbit-iterative-solvers@0.0.2",
+  "hp0200/moonbit-iterative-solvers@0.0.4",
 }
